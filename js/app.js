@@ -292,7 +292,7 @@ const Play = {
     c.reset(); if (!first && (App.held.up || App.held.down)) c.fallBack(App.held.up ? 'up' : 'down');
     if (!first && App.held.right) c.press('right');
     this.run = new Run(level, { start, flipJump: Store.settings.ceilingJump, on: (e, ...a) => this.event(e, ...a) });
-    this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null;
+    this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null; this.waves = [];
     this.saved = false; $('flash').style.opacity = 0;
     Sound.start(level.song, this.run.startX / PHYS.speed);
   },
@@ -314,6 +314,13 @@ const Play = {
       this.ring(a.x + 0.5, a.y + 0.5, 2.6, M.color, 0.5); this.spray(16, a.x + 0.5, a.y + 0.5, M.color, 7); Sound.fx('portal');
       if (run.ceil < Infinity) { this.shown = { floor: run.floor, ceil: run.ceil }; this.roomOpen = 0; }
     }
+    if (e === 'pad') {
+      const color = a.t === 'pad-yellow' ? '#ffd91a' : '#27c4ff', y = a.r ? a.y + 0.9 : a.y + 0.1;
+      this.trailOn = true; this.trailColor = color; this.squash = -0.2;
+      this.ring(a.x + 0.5, y, 1.6, color); this.spray(12, a.x + 0.5, y, color, 5, a.r ? -4 : 4); Sound.fx(a.t === 'pad-yellow' ? 'yellow' : 'blue');
+    }
+    // pulses close together keep their lines but share one glow, so that a level cannot strobe
+    if (e === 'pulse' && this.waves.length < 6) this.waves.push({ r: a.r, t: 0, wash: !this.waves.some(w => w.wash && w.t < 0.34) });
     if (e === 'orb') {
       const color = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[a.t];
       this.jumps++; this.used.add(a.x + ',' + a.y); this.trailOn = true; this.trailColor = color; this.squash = -0.18;
@@ -356,6 +363,8 @@ const Play = {
     }
     for (const p of this.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= p.fall * dt; }
     this.parts = this.parts.filter(p => p.life > 0);
+    for (const w of this.waves) w.t += dt;
+    this.waves = this.waves.filter(w => w.t < 0.9);
     for (const p of this.ribbon) p.life -= dt * 2.4;
     this.ribbon = this.ribbon.filter(p => p.life > 0);
     this.shake = Math.max(0, this.shake - dt * 3); this.squash *= Math.exp(-dt * 11);
@@ -375,6 +384,7 @@ const Play = {
     R.look(f.x, f.y, f.cell, f.left + (Math.random() - 0.5) * sh, f.base + (Math.random() - 0.5) * sh);
     R.background(run.time, pulse); R.ground();
     if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2);
+    for (const w of this.waves) R.wipe(w.r, w.t, w.wash);
     R.worldText('Attempt ' + this.attempt, run.startX + 5.5, 4.6, 0.75);
     R.gate(run.endX, run.time, pulse);
     R.trail(this.ribbon);

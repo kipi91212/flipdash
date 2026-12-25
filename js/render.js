@@ -143,7 +143,8 @@ class Renderer {
    * index(): sort objects into columns and note which sides of each block are open,
    * so that neighbouring blocks join into one shape. */
   static index(objects) {
-    const at = new Map(objects.map(o => [o.x + ',' + o.y, o])), cols = new Map();
+    const at = new Map(objects.filter(o => !TYPES[o.t].back).map(o => [o.x + ',' + o.y, o])), cols = new Map();
+    cols.pits = pitSpans(objects);
     // screen directions clockwise from up: up, right, down, left
     const dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
     objects.forEach(o => {
@@ -157,6 +158,11 @@ class Renderer {
     return cols;
   }
 
+  tagSprite(t) {
+    const key = 'tag.' + t + '.' + this.s;
+    if (!this.sprites.has(key)) { const c = newCanvas(this.s, this.s); this.paintTag(c.getContext('2d'), this.s, t === 'pit' ? 1 : -1); this.sprites.set(key, c); }
+    return this.sprites.get(key);
+  }
   sprite(t, r, m) {
     const key = t + r + '.' + m + '.' + this.s;
     let c = this.sprites.get(key);
@@ -207,12 +213,99 @@ class Renderer {
       g.fillStyle = INK; g.beginPath(); g.moveTo(q - s * 0.1, q - s * 0.16); g.lineTo(q + s * 0.19, q); g.lineTo(q - s * 0.1, q + s * 0.16); g.fill();
       g.lineCap = g.lineJoin = 'round';   // used one way: an arrow to the right
       for (const [col, wd] of [[INK, 0.17], ['#fff', 0.085]]) { g.strokeStyle = col; g.lineWidth = s * wd; g.beginPath(); g.moveTo(q + s * 0.56, q - s * 0.15); g.lineTo(q + s * 0.7, q); g.lineTo(q + s * 0.56, q + s * 0.15); g.stroke(); }
+    } else if (t === 'pit' || t === 'pit-end') {
+      this.paintPit(g, s, m === 255 ? 0 : m, th);
+      if (m === 255) this.paintTag(g, s, t === 'pit' ? 1 : -1);
+    } else if (t === 'pad-yellow' || t === 'pad-blue') {
+      const [hi, mid, lo] = t === 'pad-yellow' ? ['#fffbe0', '#ffd91a', '#ff9d00'] : ['#e4fdff', '#27c4ff', '#0757f0'];
+      const glow = g.createRadialGradient(s / 2, s, 0, s / 2, s, s * 0.75); glow.addColorStop(0, rgba(mid, 0.8)); glow.addColorStop(1, rgba(mid, 0));
+      g.fillStyle = glow; g.fillRect(-s * 0.3, s * 0.2, s * 1.6, s * 0.8);
+      const cap = (k, c) => { g.fillStyle = c; g.beginPath(); g.roundRect(s * (0.08 + k), s * (0.74 + k), s * (0.84 - 2 * k), s * (0.26 - k), [s * (0.17 - k), s * (0.17 - k), 0, 0]); g.fill(); };
+      const f = g.createLinearGradient(0, s * 0.8, 0, s); f.addColorStop(0, hi); f.addColorStop(0.35, mid); f.addColorStop(1, lo);
+      cap(0, INK); cap(0.035, '#fff'); cap(0.075, f);
+    } else if (t === 'chain') {
+      // one link seen from the front and one from the side; they reach into the next square and join up
+      const metal = mix(th.block[0], th.edge, 0.42), dark = mix(th.block[1], INK, 0.6);
+      g.lineCap = 'round';
+      for (const [c, w] of [[dark, 0.17], [metal, 0.085]]) {
+        g.strokeStyle = c; g.lineWidth = s * w;
+        g.beginPath(); g.moveTo(s / 2, s * 0.56); g.lineTo(s / 2, s * 0.94); g.stroke();
+        g.beginPath(); g.ellipse(s / 2, s * 0.25, s * 0.13, s * 0.25, 0, 0, 7); g.stroke();
+      }
+    } else if (t === 'light') {
+      const metal = mix(th.block[0], th.edge, 0.42), dark = mix(th.block[1], INK, 0.6);
+      g.lineCap = 'butt';
+      for (const [c, w] of [[dark, 0.15], [metal, 0.065]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(s / 2, s); g.lineTo(s / 2, s * 0.4); g.stroke(); }
+      g.fillStyle = dark; g.beginPath(); g.roundRect(s * 0.3, s * 0.9, s * 0.4, s * 0.1, s * 0.03); g.fill();
+      g.beginPath(); g.arc(s / 2, s * 0.3, s * 0.2, 0, 7); g.fill(); g.fillStyle = th.sun; g.beginPath(); g.arc(s / 2, s * 0.3, s * 0.13, 0, 7); g.fill();
+    } else if (t === 'grass') {
+      // soft curling stalks with round heads, so that nobody takes them for spikes
+      g.lineCap = 'round';
+      [[0.14, -0.05, 0.24], [0.32, 0.06, 0.42], [0.5, -0.06, 0.3], [0.68, 0.05, 0.48], [0.86, -0.03, 0.26]].forEach(([x, lean, h], i) => {
+        g.strokeStyle = g.fillStyle = mix(th.block[0], th.edge, i % 2 ? 0.45 : 0.25); g.lineWidth = s * 0.07;
+        g.beginPath(); g.moveTo(x * s, s * 0.98); g.quadraticCurveTo((x - lean) * s, (1 - h * 0.5) * s, (x + lean) * s, (1 - h) * s); g.stroke();
+        g.beginPath(); g.arc((x + lean) * s, (1 - h) * s, s * 0.08, 0, 7); g.fill();
+      });
+    } else if (t === 'pulse') {
+      const f = g.createLinearGradient(0, 0, s, 0); f.addColorStop(0, '#ff5fae'); f.addColorStop(1, '#8e35ff');
+      g.fillStyle = INK; g.beginPath(); g.roundRect(s * 0.03, s * 0.03, s * 0.94, s * 0.94, s * 0.22); g.fill();
+      g.fillStyle = f; g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.fill();
+      // the line, and the way it will travel
+      g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s * 0.1;
+      g.beginPath(); g.moveTo(s * 0.28, s * 0.26); g.lineTo(s * 0.28, s * 0.74); g.stroke();
+      g.lineWidth = s * 0.08; g.beginPath(); g.moveTo(s * 0.45, s * 0.5); g.lineTo(s * 0.76, s * 0.5); g.moveTo(s * 0.62, s * 0.35); g.lineTo(s * 0.77, s * 0.5); g.lineTo(s * 0.62, s * 0.65); g.stroke();
     } else if (t === 'start') {
       g.strokeStyle = '#fff'; g.lineWidth = lw; g.setLineDash([s * 0.16, s * 0.1]); g.fillStyle = rgba('#3df5c4', 0.45);
       g.beginPath(); g.roundRect(lw, lw, s - lw * 2, s - lw * 2, s * 0.18); g.fill(); g.stroke();
       g.fillStyle = '#fff'; g.beginPath(); g.moveTo(s * 0.37, s * 0.28); g.lineTo(s * 0.74, s * 0.5); g.lineTo(s * 0.37, s * 0.72); g.fill();
     }
     return c;
+  }
+
+  /* One square of ground spikes: light coloured ones behind, black ones in front. `v` picks one of
+   * three patterns. Every spike starts and ends inside the square, so rows can stop anywhere. */
+  paintPit(g, s, v, th) {
+    const spike = ([a, b, h], fill, rim) => {
+      const tip = (a + b) / 2 * s; g.beginPath(); g.moveTo(a * s, s); g.lineTo(tip, s * (1 - h)); g.lineTo(b * s, s); g.closePath(); g.fillStyle = fill; g.fill();
+      g.beginPath(); g.moveTo(a * s, s); g.lineTo(tip, s * (1 - h)); g.strokeStyle = rim; g.lineWidth = Math.max(1, s * 0.03); g.stroke();
+    };
+    const light = mix(th.hot, th.sun, 0.35), f = g.createLinearGradient(0, s * 0.1, 0, s); f.addColorStop(0, mix(light, '#ffffff', 0.35)); f.addColorStop(1, light);
+    for (const q of [[[0, 0.48, 0.68], [0.42, 1, 0.88]], [[0, 0.56, 0.82], [0.5, 1, 0.62]], [[0, 0.38, 0.6], [0.28, 0.78, 0.92], [0.68, 1, 0.66]]][v]) spike(q, f, rgba('#ffffff', 0.7));
+    for (const q of [[[0, 0.32, 0.44], [0.24, 0.64, 0.64], [0.58, 1, 0.48]], [[0, 0.4, 0.58], [0.34, 0.68, 0.4], [0.6, 1, 0.56]], [[0, 0.3, 0.36], [0.22, 0.56, 0.54], [0.5, 1, 0.66]]][v]) spike(q, '#07010b', rgba(light, 0.45));
+    g.fillStyle = '#07010b'; g.fillRect(0, s * 0.94, s, s * 0.06);
+  }
+  /* In the editor: a flag on the first (1) and last (-1) square of a row of ground spikes. */
+  paintTag(g, s, d) {
+    const q = s / 2, x = q - d * s * 0.3;
+    g.lineCap = g.lineJoin = 'round';
+    for (const [c, w] of [[INK, 0.2], ['#fff', 0.09]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(x, s * 0.08); g.lineTo(x, s * 0.92); g.moveTo(x, s * 0.26); g.lineTo(x + d * s * 0.42, s * 0.26); g.moveTo(x + d * s * 0.27, s * 0.12); g.lineTo(x + d * s * 0.42, s * 0.26); g.lineTo(x + d * s * 0.27, s * 0.4); g.stroke(); }
+  }
+  /* Fill the rows of ground spikes. With `enter` they grow out of the floor at the right edge. */
+  pits(spans, enter, hide) {
+    const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1);
+    for (const p of spans) {
+      const Y = this.sy(p.y);
+      if (Y < -s || Y > this.h + s * 2 || (hide && p.keys.some(k => hide.has(k)))) continue;
+      for (let x = Math.max(a, p.x0); x <= Math.min(b, p.x1); x++) {
+        const k = enter && !calmMotion.matches ? clamp((this.x1 - x) / 1.4, 0, 1) : 1, c = this.sprite('pit', p.r, x % 3);
+        if (k > 0) ctx.drawImage(c, s / 2, s / 2, s, s, this.sx(x), p.r ? Y - s : Y - s * k, s, s * k);
+      }
+    }
+  }
+  /* A pulse: a bright line crosses the screen and what it has passed lights up, then fades.
+   * r: 0 from the left, 1 from the top, 2 from the right, 3 from the bottom. t: seconds since it began. */
+  wipe(r, t, wash) {
+    const { ctx, w, h, theme: th } = this, L = r & 1 ? h : w, T = r & 1 ? w : h, p = clamp(t / 0.45, 0, 1), at = (1 - (1 - p) ** 1.6) * L, fade = 1 - clamp((t - 0.35) / 0.55, 0, 1);
+    ctx.save(); ctx.translate(w / 2, h / 2); ctx.rotate(r * Math.PI / 2); ctx.translate(-L / 2, -T / 2);
+    if (wash && calmMotion.matches) { ctx.fillStyle = rgba(th.sun, 0.18 * fade); ctx.fillRect(0, 0, L, T); }
+    if (!calmMotion.matches) {
+      if (wash) { ctx.fillStyle = rgba(th.sun, 0.34 * fade); ctx.fillRect(0, 0, at, T); }
+      if (p < 1) {
+        const tail = ctx.createLinearGradient(at - L * 0.22, 0, at, 0); tail.addColorStop(0, rgba(th.hot, 0)); tail.addColorStop(1, rgba(th.hot, 0.6));
+        ctx.fillStyle = tail; ctx.fillRect(at - L * 0.22, 0, L * 0.22, T); ctx.fillStyle = '#fff'; ctx.fillRect(at - this.s * 0.09, 0, this.s * 0.18, T);
+      }
+    }
+    ctx.restore();
   }
 
   /* A portal stands three squares tall, so its canvas is two wide and four high. */
@@ -279,21 +372,33 @@ class Renderer {
   /* opts: used (Set of object keys), pulse, time, enter (objects pop in at the right edge), hide (Set) */
   objects(cols, { used, pulse = 0, time = 0, enter = false, hide, markers = false } = {}) {
     const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1) + 1;
-    for (const pass of [0, 1]) for (let x = a; x <= b; x++) {
+    // back to front: decorations and ground spikes, then orbs, spikes and so on, then blocks, then the editor's markers
+    const depth = o => ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, solid: 2 }[TYPES[o.t].kind] ?? 1;
+    for (const pass of markers ? [0, 1, 2, 3] : [0, 1, 2]) for (let x = a; x <= b; x++) {
+      if (pass === 1 && x === a) this.pits(cols.pits, enter, hide);
       const col = cols.get(x);
       if (!col) continue;
       let size = 1;
       if (enter && !calmMotion.matches) size = 0.55 + 0.45 * clamp((this.x1 - x) / 1.4, 0, 1);
       for (const { o, m } of col) {
         const orb = TYPES[o.t].kind === 'orb';
-        if ((TYPES[o.t].kind === 'solid') !== (pass === 1) || (o.t === 'start' && !markers)) continue;
-        const key = o.x + ',' + o.y;
+        if (depth(o) !== pass) continue;
+        const key = placeOf(o);
         if (hide && hide.has(key)) continue;
-        const spent = used && used.has(key), k = size * (orb && !spent ? 1 + pulse * 0.1 : 1), k2 = k;
+        const spent = orb && used && used.has(key), k = size * (orb && !spent ? 1 + pulse * 0.1 : 1), k2 = k;
         const X = this.sx(o.x) + s / 2, Y = this.sy(o.y) - s / 2;
         if (Y < -s * 2.5 || Y > this.h + s * 2.5) continue;
         if (spent) ctx.globalAlpha = 0.3;
+        if (TYPES[o.t].kind === 'pit') { const c = this.tagSprite(o.t); ctx.drawImage(c, this.sx(o.x), this.sy(o.y + 1)); continue; }
         this.stamp(o.t, o.r, m, o.x, o.y, k2);
+        if (o.t === 'light' && !calmMotion.matches) {   // swells with the music
+          const [dx, dy] = [[0, -0.2], [0.2, 0], [0, 0.2], [-0.2, 0]][o.r], R = s * (0.2 + pulse * 0.32);
+          ctx.fillStyle = rgba(this.theme.sun, 0.25 + pulse * 0.3); ctx.beginPath(); ctx.arc(X + dx * s, Y + dy * s, R, 0, 7); ctx.fill();
+        }
+        if (TYPES[o.t].kind === 'pad' && !calmMotion.matches) {   // sparks rising from it
+          ctx.fillStyle = o.t === 'pad-yellow' ? '#ffe75e' : '#7fe0ff';
+          for (let i = 0; i < 3; i++) { const p = (time * 1.3 + i / 3 + o.x * 0.17) % 1, d = s * 0.1 * (1 - p), up = (0.3 - p * 0.75) * (o.r ? -1 : 1); ctx.globalAlpha = 1 - p; ctx.fillRect(X + (i - 1) * s * 0.24 - d / 2, Y + up * s - d / 2, d, d); }
+        }
         if (orb && !spent && !calmMotion.matches) {
           const p = (time * 0.9 + o.x * 0.13) % 1;
           ctx.globalAlpha = (1 - p) * 0.7; ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.04; ctx.beginPath(); ctx.arc(X, Y, s * (0.42 + p * 0.4), 0, 7); ctx.stroke();
@@ -428,13 +533,18 @@ class Renderer {
     // show the stretch with the most going on
     const xs = level.objects.map(o => o.x).sort((a, b) => a - b); let from = 0, most = -1;
     for (let i = 0, j = 0; i < xs.length; i++) { while (xs[i] - xs[j] > cols - 2) j++; if (i - j > most) { most = i - j; from = xs[j] - 1; } }
+    for (const p of pitSpans(level.objects)) for (let i = Math.max(0, Math.floor((p.x0 - from) * 2)); i < Math.min((p.x1 - from + 1) * 2, cols * 2); i++) {
+      const x = i * s / 2, y = base - (p.y + (p.r ? 1 : 0)) * s; g.fillStyle = '#07010b'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + s / 4, y - s * (p.r ? -0.6 : 0.6)); g.lineTo(x + s / 2, y); g.fill();
+    }
     for (const o of level.objects) {
+      if (['pit', 'trigger', 'deco'].includes(TYPES[o.t].kind)) continue;
       const x = (o.x - from) * s, y = base - (o.y + 1) * s;
       if (x < -s || x > w || o.t === 'start') continue;
       g.save(); g.translate(x + s / 2, y + s / 2); g.rotate(o.r * Math.PI / 2); g.translate(-s / 2, -s / 2);
       if (o.t === 'block' || o.t === 'slab') { g.fillStyle = th.block[1]; g.fillRect(0, 0, s + 1, o.t === 'slab' ? s / 2 : s + 1); g.fillStyle = th.edge; g.fillRect(0, 0, s + 1, 3); }
       else if (o.t === 'spike' || o.t === 'mini') { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(s * 0.05, s); g.lineTo(s / 2, o.t === 'mini' ? s * 0.5 : 0); g.lineTo(s * 0.95, s); g.fill(); }
       else if (TYPES[o.t].kind === 'portal') { g.strokeStyle = MODES[TYPES[o.t].mode].color; g.lineWidth = s * 0.25; g.beginPath(); g.ellipse(s / 2, s / 2, s * 0.45, s * 1.4, 0, 0, 7); g.stroke(); }
+      else if (TYPES[o.t].kind === 'pad') { g.fillStyle = o.t === 'pad-yellow' ? '#ffd91a' : '#27c4ff'; g.fillRect(s * 0.1, s * 0.7, s * 0.8, s * 0.3); }
       else { g.fillStyle = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[o.t]; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(s / 2, s / 2, s * 0.4, 0, 7); g.fill(); g.stroke(); }
       g.restore();
     }

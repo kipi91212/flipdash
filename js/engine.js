@@ -37,7 +37,9 @@ function roomFor(mode, y) {
   return { floor, ceil: floor + h };
 }
 
-/* Every object type. `box` is the hitbox in the cell at rotation 0: x0, y0, x1, y1. */
+/* Every object type. `box` is the hitbox in the cell at rotation 0: x0, y0, x1, y1.
+ * turns: true = quarter turns, 2 = only upright or upside down.
+ * back: lives on a second layer, so it can share a square with a block, spike or orb. */
 const TYPES = {
   block:  { code: 'b', name: 'Block',       kind: 'solid',  box: [0, 0, 1, 1] },
   slab:   { code: 'h', name: 'Half block',  kind: 'solid',  box: [0, 0.5, 1, 1], turns: true },
@@ -46,11 +48,37 @@ const TYPES = {
   yellow: { code: 'y', name: 'Yellow orb',  kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
   blue:   { code: 'u', name: 'Blue orb',    kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
   dash:   { code: 'd', name: 'Dash orb',    kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
+  'pad-yellow': { code: 'jy', name: 'Yellow pad', kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2 },
+  'pad-blue':   { code: 'ju', name: 'Blue pad',   kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2 },
+  pit:       { code: 'ks', name: 'Ground spikes: start', kind: 'pit',     box: [0, 0, 1, 1], back: true, turns: 2 },
+  'pit-end': { code: 'ke', name: 'Ground spikes: end',   kind: 'pit',     box: [0, 0, 1, 1], back: true },
+  chain:     { code: 'ch', name: 'Chain',                kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true },
+  light:     { code: 'cl', name: 'Beat light',           kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true },
+  grass:     { code: 'cg', name: 'Grass',                kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true },
+  pulse:     { code: 'tp', name: 'Pulse trigger',        kind: 'trigger', box: [0, 0, 1, 1], back: true, turns: true },
   start:  { code: 'p', name: 'Test start',  kind: 'marker', box: [0, 0, 1, 1] },
   ...Object.fromEntries(Object.entries({ cube: 'gc', ship: 'gs', wave: 'gw', swing: 'gg', ball: 'gb', spider: 'gp', robot: 'gr' })
     .map(([mode, code]) => ['to-' + mode, { code, name: MODES[mode].name + ' portal', kind: 'portal', mode, box: [0.2, -1, 0.8, 2] }]))
 };
 const TYPE_BY_CODE = Object.assign(Object.create(null), Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [t.code, k])));
+
+/* The name of the place an object takes up: its square, on its layer. */
+const placeOf = o => o.x + ',' + o.y + (TYPES[o.t].back ? '~' : '');
+
+/* Rows of ground spikes. Each start is joined to the next end on the same row (either may come
+ * first); one without a partner fills its own square. x0 and x1 are the first and last squares. */
+function pitSpans(objects) {
+  const list = objects.filter(o => TYPES[o.t].kind === 'pit').sort((a, b) => a.y - b.y || a.x - b.x), spans = [];
+  const add = (a, b) => spans.push({ x0: a.x, x1: b.x, y: a.y, r: (a.t === 'pit' ? a : b).r & 2, keys: [placeOf(a), placeOf(b)] });
+  let open = null;
+  for (const o of list) {
+    if (open && open.y === o.y && open.t !== o.t) { add(open, o); open = null; continue; }
+    if (open) add(open, open);
+    open = o;
+  }
+  if (open) add(open, open);
+  return spans;
+}
 
 /* Turn a box clockwise by r quarter turns around the middle of its cell. */
 function turnBox(b, r) {
@@ -84,7 +112,8 @@ function decodeLevel(text) {
     for (const item of items) {
       const [x, y, r = 0] = item.split(',').map(Number);
       if (![x, y, r].every(Number.isInteger) || x < 0 || y < 0 || x > 9999 || y > 99) continue;
-      cells.set(x + ',' + y, { t, x, y, r: r & 3 });
+      const o = { t, x, y, r: r & (TYPES[t].turns === 2 ? 2 : 3) };
+      cells.set(placeOf(o), o);
     }
   }
   return { name, theme: /^[a-z]+$/.test(parts[2]) ? parts[2] : 'sunburst', song: Math.max(0, Number(parts[3]) | 0), objects: [...cells.values()] };
@@ -137,8 +166,10 @@ class Run {
     this.objects = level.objects.filter(o => o.t !== 'start').map((o, i) => {
       const b = turnBox(TYPES[o.t].box, o.r);
       const item = { t: o.t, kind: TYPES[o.t].kind, x: o.x, y: o.y, r: o.r, i, x0: o.x + b[0], y0: o.y + b[1], x1: o.x + b[2], y1: o.y + b[3] };
-      if (!this.columns.has(o.x)) this.columns.set(o.x, []);
-      this.columns.get(o.x).push(item);
+      if (!['pit', 'deco', 'trigger'].includes(item.kind)) {   // the rest can touch the cube
+        if (!this.columns.has(o.x)) this.columns.set(o.x, []);
+        this.columns.get(o.x).push(item);
+      }
       far = Math.max(far, o.x + 1); high = Math.max(high, o.y + 1);
       return item;
     });
@@ -146,6 +177,10 @@ class Run {
     this.roof = high + PHYS.headroom;
     const s = opts.start || { x: 0, y: 0 };
     this.startX = s.x;
+    this.pits = new Map();    // row -> its stretches of ground spikes
+    for (const p of pitSpans(level.objects)) { if (!this.pits.has(p.y)) this.pits.set(p.y, []); this.pits.get(p.y).push(p); }
+    this.triggers = this.objects.filter(o => o.kind === 'trigger' && o.x >= s.x).sort((a, b) => a.x - b.x);
+    this.nextTrigger = 0;
     this.x = this.px = s.x; this.y = this.py = s.y;
     this.vy = 0;
     this.grav = 1;            // 1 pulls down, -1 pulls up
@@ -237,6 +272,10 @@ class Run {
       this.used.add(o.i); this.enter(TYPES[o.t].mode, o.y); this.on('portal', this, o);
     }
 
+    // ...pads, which work by being touched, and triggers, which work by being passed at any height
+    if (this.mode !== 'wave') for (const o of objects) if (o.kind === 'pad' && !this.used.has(o.i) && this.touches(o)) this.usePad(o);
+    while (this.nextTrigger < this.triggers.length && this.x >= this.triggers[this.nextTrigger].x) this.on('pulse', this, this.triggers[this.nextTrigger++]);
+
     this.turn(dt);
 
     // 6. Death and victory.
@@ -245,6 +284,12 @@ class Run {
       const core = cx < o.x1 && cx + inner > o.x0 && cy < o.y1 && cy + inner > o.y0;
       if (o.kind === 'solid' && core) return this.die('block');
       if (o.kind === 'hazard' && (small ? core : this.touches(o))) return this.die('spike');
+    }
+    // ground spikes: a strip along the bottom of the row (or along the top, when upside down)
+    const hit = small ? { x: cx, y: cy, w: inner } : { x: this.x, y: this.y, w: 1 };
+    for (let row = Math.floor(hit.y); row <= Math.floor(hit.y + hit.w); row++) for (const p of this.pits.get(row) || []) {
+      const low = p.y + (p.r ? 0.6 : 0);
+      if (hit.x < p.x1 + 0.7 && hit.x + hit.w > p.x0 + 0.3 && hit.y < low + 0.4 && hit.y + hit.w > low) return this.die('spike');
     }
     if (this.y > this.roof && this.ceil === Infinity) return this.die('space');
     if (this.x + 1 >= this.endX) { this.state = 'won'; this.on('win', this); }
@@ -324,6 +369,18 @@ class Run {
     this.grounded = false;
     controls.fresh = false;
     this.on('orb', this, o, controls.dir);
+  }
+
+  /* Yellow: thrown away from whichever surface gravity pulls to, about twice as high as a jump.
+   * Blue: gravity now pulls away from the side the pad sits on; nothing happens if it already does. */
+  usePad(o) {
+    const M = MODES[this.mode], blue = o.t === 'pad-blue', away = o.r & 2 ? 1 : -1;
+    if (blue && this.grav === away) return;
+    this.used.add(o.i);
+    if (blue) { this.grav = away; this.vy = -away * M.boost * 0.6; }
+    else this.vy = this.grav * M.boost * (M.gravity ? 1.43 : 1);
+    this.grounded = false; this.dash = false; this.boost = 0;
+    this.on('pad', this, o);
   }
 
   die(cause) { this.state = 'dead'; this.cause = cause; this.on('die', this); }
