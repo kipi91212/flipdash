@@ -36,9 +36,11 @@ const Sound = {
     const song = SONGS[index] || SONGS[0], c = this.ctx, out = c.createGain(), duck = c.createGain(), len = 15 / song.bpm;
     duck.connect(out); out.connect(this.musicBus);
     const step = Math.ceil(seconds / len);
-    this.run = { song, out, duck, len, step, next: c.currentTime + 0.05 + step * len - seconds };
+    this.run = { song, out, duck, len, step, zero: c.currentTime + 0.05 - seconds, next: c.currentTime + 0.05 + step * len - seconds };
     this.tick();
   },
+  /* Seconds into the song, as heard now. */
+  position() { return this.run ? this.ctx.currentTime - (this.ctx.outputLatency || 0) - this.run.zero : 0; },
   stop(fade = 0.15) {
     const r = this.run; this.run = null;
     if (!r) return;

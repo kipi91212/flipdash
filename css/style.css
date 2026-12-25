@@ -106,8 +106,8 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 20px; border-radius: 
 @media not all and (any-pointer: coarse) { #tweak { display: none; } }
 #botbar { flex-wrap: wrap; gap: 6px 14px; padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
 #tools, #selbar { display: flex; gap: 4px; align-items: center; }
-#palette { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 5px; scrollbar-width: none; padding: 2px; }
-.brush { flex: none; width: 52px; height: 52px; padding: 4px; border-radius: 13px; background: var(--plum); }
+#palette { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 3px; scrollbar-width: none; padding: 2px; }
+.brush { flex: none; width: 45px; height: 46px; padding: 3px; border-radius: 13px; background: var(--plum); }
 .brush canvas { width: 100%; aspect-ratio: 1; display: block; pointer-events: none; }
 .brush[aria-pressed=true] { background: #fff; box-shadow: inset 0 0 0 3px var(--mint); }
 .brush.turn { display: grid; place-items: center; color: var(--ink); background: var(--sun); }
@@ -163,3 +163,6 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
   #menu { padding-bottom: 24vh; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+#e-music[aria-pressed=true] { background: var(--mint); color: var(--ink); }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }

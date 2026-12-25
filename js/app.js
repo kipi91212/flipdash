@@ -176,16 +176,19 @@ const App = {
     });
   },
   testLevel() {
+    Editor.playMusic(false);
     Editor.save();
     const level = Editor.level(), s = level.objects.find(o => o.t === 'start');
     Play.begin({ level, name: Editor.meta.name, where: 'test', id: Editor.id, start: s && { x: s.x, y: s.y } });
   },
   levelSettings() {
+    Editor.playMusic(false);
     const m = Editor.meta, songs = $('l-song'), themes = $('l-themes'), listen = $('l-listen'); let playing = false;
     $('l-name').value = m.name; $('l-name').oninput = e => { m.name = e.target.value.trim() || 'Untitled'; Editor.changed(); };
     songs.textContent = ''; SONGS.forEach((s, i) => songs.append(new Option(s.name, i))); songs.value = m.song;
     const hear = on => { playing = on; listen.textContent = on ? 'Stop' : 'Listen'; on ? Sound.start(m.song) : Sound.stop(); };
     songs.onchange = () => { m.song = +songs.value; Editor.changed(); if (playing) hear(true); };
+    $('l-beats').checked = Store.settings.beats !== false; $('l-beats').onchange = e => { Store.settings.beats = e.target.checked; Store.keep('settings'); Editor.dirty = true; };
     listen.onclick = () => hear(!playing); hear(false);
     themes.textContent = '';
     for (const [k, t] of Object.entries(THEMES)) {
@@ -313,6 +316,10 @@ const Play = {
       const M = MODES[run.mode];
       this.ring(a.x + 0.5, a.y + 0.5, 2.6, M.color, 0.5); this.spray(16, a.x + 0.5, a.y + 0.5, M.color, 7); Sound.fx('portal');
       if (run.ceil < Infinity) { this.shown = { floor: run.floor, ceil: run.ceil }; this.roomOpen = 0; }
+    }
+    if (e === 'gravity') {
+      const color = TYPES[a.t].color;
+      this.trailOn = true; this.trailColor = color; this.ring(a.x + 0.5, a.y + 0.5, 2.6, color, 0.5); this.spray(16, a.x + 0.5, a.y + 0.5, color, 6, -run.grav * 4); Sound.fx(a.t === 'gravity-up' ? 'portal' : 'blue');
     }
     if (e === 'pad') {
       const color = a.t === 'pad-yellow' ? '#ffd91a' : '#27c4ff', y = a.r ? a.y + 0.9 : a.y + 0.1;
@@ -524,7 +531,7 @@ function wire() {
   click('btn-new', () => App.newLevel()); click('btn-import', () => App.importLevel());
 
   click('e-back', () => { Editor.close(); App.show('mine'); }); click('e-name', () => App.levelSettings()); click('e-undo', () => Editor.undo()); click('e-redo', () => Editor.redo());
-  click('e-share', () => App.shareLevel(Editor.level())); click('e-test', () => App.testLevel()); click('e-in', () => Editor.zoom(1.3)); click('e-out', () => Editor.zoom(1 / 1.3));
+  click('e-share', () => App.shareLevel(Editor.level())); click('e-test', () => App.testLevel()); click('e-music', () => Editor.playMusic(!Editor.playing)); click('e-in', () => Editor.zoom(1.3)); click('e-out', () => Editor.zoom(1 / 1.3));
   for (const b of $('tools').children) b.onclick = () => Editor.setTool(b.dataset.tool);
   for (const b of $('selbar').querySelectorAll('button')) b.onclick = () => Editor.selection(b.dataset.sel);
   const tweaks = { left: () => Editor.spin(-1), right: () => Editor.spin(1), trash: () => Editor.selection('trash'), w: () => Editor.step(0, 1), a: () => Editor.step(-1, 0), s: () => Editor.step(0, -1), d: () => Editor.step(1, 0) };
@@ -533,7 +540,7 @@ function wire() {
   click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave());
 
   addEventListener('resize', () => { App.R.resize(); Editor.dirty = true; if (App.screen === 'select') App.goCard(App.card, 'instant'); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play') Sound.stop(0.05); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); Editor.playMusic(false); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play') Sound.stop(0.05); } });
   addEventListener('blur', () => { App.held.up = App.held.down = App.held.right = false; App.controls.release(0); App.controls.releaseRight(0); Swipe.clear(); Play.pause(); });
   addEventListener('pagehide', () => { if (Editor.saveTimer) Editor.save(); });
 }

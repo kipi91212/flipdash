@@ -33,7 +33,50 @@ const Editor = {
     Object.assign(this.record, { name: this.meta.name, code: encodeLevel(this.level()) });
     if (!Store.saveLevel(this.record)) App.toast('This level could not be saved in this browser. Download it to keep it.');
   },
-  close() { if (this.saveTimer) this.save(); this.id = null; },
+  close() { this.playMusic(false); if (this.saveTimer) this.save(); this.id = null; },
+
+  /* ---------- Music ----------
+   * Plays the song from the left edge of the screen, as it will sound when the cube gets there.
+   * `playing` is the song now sounding, so if anything else stops or replaces it, this ends too. */
+  playing: null,
+  playMusic(on) {
+    if (!on && !this.playing) return;
+    if (this.playing && Sound.run === this.playing) Sound.stop(0.05);
+    this.playing = null;
+    if (on) {
+      const x = Math.max(0, this.view.x + 1);
+      this.follow = true;
+      Sound.unlock(); Sound.start(this.meta.song, x < this.endX ? x / PHYS.speed : 0); this.playing = Sound.run;
+      if (!this.playing) App.toast('Sound is not available in this browser.');
+      else if (!Sound.music) App.toast('Music is turned down to 0 in Settings.');
+      if (x >= this.endX) this.view.x = -1;
+    }
+    this.musicUi();
+  },
+  musicUi() { const b = $('e-music'), on = !!this.playing; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? 'Stop music' : 'Play music'); b.querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-music'); this.dirty = true; },
+  /* Where the cube's left side would be at this moment of the song. */
+  head() {
+    if (this.playing && Sound.run !== this.playing) { this.playing = null; this.musicUi(); }
+    if (!this.playing) return null;
+    const x = Math.max(0, Sound.position() * PHYS.speed);
+    if (x > this.endX) { this.playMusic(false); return null; }
+    return x;
+  },
+  /* A line for each beat: where the cube's middle is on the beat. Orange starts a bar, yellow is a
+   * beat and green is halfway between two. The last ones the music passed shine. */
+  beats(head) {
+    if (Store.settings.beats === false) return;
+    const R = App.R, g = R.ctx, half = PHYS.speed * 30 / SONGS[this.meta.song % SONGS.length].bpm, bottom = R.sy(0), close = half * R.s < 24 * R.dpr;
+    for (let i = Math.max(0, Math.floor((R.x0 - 0.5) / half)); i * half + 0.5 < R.x1; i++) {
+      const kind = i % 8 === 0 ? 0 : i % 2 === 0 ? 1 : 2;
+      if (kind === 2 && close) continue;
+      const since = head == null ? 9 : (head - i * half) / PHYS.speed, lit = since >= 0 && !calmMotion.matches ? Math.max(0, 1 - since * 3) : 0, w = ([2.5, 2, 1.2][kind] + lit * 3) * R.dpr;
+      g.globalAlpha = Math.min(1, [0.95, 0.7, 0.5][kind] + lit); g.fillStyle = ['#ff9a1f', '#ffe14a', '#4dff88'][kind];
+      g.fillRect(R.sx(i * half + 0.5) - w / 2, 0, w, bottom);
+    }
+    g.globalAlpha = 1;
+  },
+
   /* After any change: rebuild what is drawn and save shortly after. */
   changed() { this.refresh(); clearTimeout(this.saveTimer); this.saveTimer = setTimeout(() => this.save(), 500); },
   refresh() {
@@ -77,7 +120,7 @@ const Editor = {
   remove(o) { return this.put(o.x, o.y, null, TYPES[o.t].back); },
 
   /* The object at a square, the front layer first. Portals can be hit anywhere along their height. */
-  hit(x, y) { return this.cells.get(x + ',' + y) || this.cells.get(x + ',' + y + '~') || [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && TYPES[o.t].kind === 'portal'); },
+  hit(x, y) { return this.cells.get(x + ',' + y) || this.cells.get(x + ',' + y + '~') || [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && isTall(o.t)); },
 
   paint(x, y) {
     if (this.stroke.mode === 'erase') {
@@ -185,7 +228,7 @@ const Editor = {
   base() { return App.R.cssH - $('botbar').offsetHeight - Math.min(70, App.R.cssH * 0.1); },
   at(e) { const R = App.R; this.aim(); return { x: (e.clientX * R.dpr - R.ox) / R.s, y: (R.oy - e.clientY * R.dpr) / R.s }; },
   clampView() { const v = this.view; v.x = clamp(v.x, -4, Math.max(40, this.far + 60)); v.y = clamp(v.y, 0, this.MAX_Y); this.dirty = true; this.scrubUi(); },
-  pan(dx, dy) { this.view.x -= dx / this.view.cell; this.view.y += dy / this.view.cell; this.clampView(); },
+  pan(dx, dy) { this.follow = false; this.view.x -= dx / this.view.cell; this.view.y += dy / this.view.cell; this.clampView(); },
   zoom(factor, cx = App.R.cssW / 2, cy = App.R.cssH / 2) {
     const p = this.at({ clientX: cx, clientY: cy }), v = this.view;
     v.cell = clamp(v.cell * factor, 14, 96);
@@ -243,7 +286,7 @@ const Editor = {
     if (this.marquee && !cancelled) {
       const m = this.marquee, x0 = Math.floor(Math.min(m.x0, m.x1)), x1 = Math.floor(Math.max(m.x0, m.x1)), y0 = Math.floor(Math.min(m.y0, m.y1)), y1 = Math.floor(Math.max(m.y0, m.y1));
       if (!m.add) this.selected.clear();
-      for (const [k, o] of this.cells) { const tall = TYPES[o.t].kind === 'portal' ? 1 : 0; if (o.x >= x0 && o.x <= x1 && o.y + tall >= y0 && o.y - tall <= y1) this.selected.add(k); }
+      for (const [k, o] of this.cells) { const tall = isTall(o.t) ? 1 : 0; if (o.x >= x0 && o.x <= x1 && o.y + tall >= y0 && o.y - tall <= y1) this.selected.add(k); }
       this.selUi();
     }
     if (this.drag && !cancelled && (this.drag.dx || this.drag.dy)) { const { dx, dy } = this.drag; this.nudge(dx, dy); }
@@ -268,6 +311,7 @@ const Editor = {
     else if (k === 'delete' || k === 'backspace') { if (this.selected.size) this.selection('trash'); }
     else if (k === 'q' || k === 'e' || k === 'r') { if (!e.repeat) this.spin(k === 'q' ? -1 : 1); }
     else if ({ b: 1, x: 1, v: 1, m: 1 }[k]) this.setTool({ b: 'build', x: 'erase', v: 'select', m: 'move' }[k]);
+    else if (k === 'p') { if (!e.repeat) this.playMusic(!this.playing); }
     else if (k === '+' || k === '=') this.zoom(1.25); else if (k === '-') this.zoom(0.8);
     else if (k === 'escape') { this.selected.clear(); this.selUi(); this.dirty = true; }
     else if (k >= '1' && k <= '9' && k.length === 1) this.setBrush(Object.keys(TYPES)[k - 1]);
@@ -278,6 +322,11 @@ const Editor = {
 
   /* ---------- Drawing: only when something changed ---------- */
   frame() {
+    const head = this.head();
+    if (head != null) {
+      this.dirty = true;
+      if (this.follow) { const edge = head - App.R.cssW / this.view.cell * 0.4; if (edge > this.view.x) { this.view.x = edge; this.scrubUi(); } }
+    }
     if (!this.dirty) return;
     this.dirty = false;
     const R = App.R, g = R.ctx;
@@ -289,6 +338,7 @@ const Editor = {
     const s = R.s, x0 = Math.max(0, Math.floor(R.x0)), x1 = Math.ceil(R.x1), yTop = Math.min(this.MAX_Y + 1, Math.ceil(R.oy / s)), top = R.sy(yTop), bottom = R.sy(0);
     for (let x = x0; x <= x1; x++) { g.fillStyle = `rgba(255,255,255,${x % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x), top, 1, bottom - top); }
     for (let y = 0; y <= yTop; y++) { g.fillStyle = `rgba(255,255,255,${y % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x0), R.sy(y), R.w, 1); }
+    this.beats(head);
     for (const o of this.rooms) {
       const a = R.sx(o.x0 + 0.5), w = R.sx(o.x1 + 0.5) - a, t = 3 * R.dpr;
       g.fillStyle = rgba(INK, 0.45); g.fillRect(a, 0, w, Math.max(0, R.sy(o.ceil))); if (o.floor) g.fillRect(a, R.sy(o.floor), w, R.sy(0) - R.sy(o.floor));
@@ -302,7 +352,13 @@ const Editor = {
       const e = this.trace.at(-1); g.strokeStyle = '#fff'; g.lineWidth = 1.5 * R.dpr; g.strokeRect(R.sx(e[0]), R.sy(e[1] + 1), s, s);
     }
     const moving = this.drag && (this.drag.dx || this.drag.dy);
-    R.objects(this.cols, { markers: true, hide: moving ? this.selected : null });
+    const beat = head == null ? 0 : head / PHYS.speed * SONGS[this.meta.song % SONGS.length].bpm / 60;
+    R.objects(this.cols, { markers: true, hide: moving ? this.selected : null, pulse: head == null || calmMotion.matches ? 0 : (1 - beat % 1) ** 2 });
+    if (head != null) {   // where the music is now
+      const X = R.sx(head + 0.5), w = 3 * R.dpr;
+      g.fillStyle = INK; g.fillRect(X - w, 0, w * 2, R.sy(0)); g.fillStyle = '#fff'; g.fillRect(X - w / 2, 0, w, R.sy(0));
+      g.globalAlpha = 0.6; R.cube(head, 0, 0); g.globalAlpha = 1;
+    }
     // selection
     if (this.selected.size) {
       g.lineWidth = 2 * R.dpr;

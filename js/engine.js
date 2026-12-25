@@ -61,8 +61,13 @@ const TYPES = {
   diagonal:  { code: 'td', name: 'Diagonal glow',        kind: 'trigger', box: [0, 0, 1, 1], back: true, turns: true },
   start:  { code: 'p', name: 'Test start',  kind: 'marker', box: [0, 0, 1, 1] },
   ...Object.fromEntries(Object.entries({ cube: 'gc', ship: 'gs', wave: 'gw', swing: 'gg', ball: 'gb', spider: 'gp', robot: 'gr' })
-    .map(([mode, code]) => ['to-' + mode, { code, name: MODES[mode].name + ' portal', kind: 'portal', mode, box: [0.2, -1, 0.8, 2] }]))
+    .map(([mode, code]) => ['to-' + mode, { code, name: MODES[mode].name + ' portal', kind: 'portal', mode, color: MODES[mode].color, box: [0.2, -1, 0.8, 2] }])),
+  // gravity portals: only the way you fall changes, not the gamemode
+  'gravity-up':   { code: 'gu', name: 'Reverse gravity portal', kind: 'gravity', grav: -1, color: '#ffd91a', box: [0.2, -1, 0.8, 2] },
+  'gravity-down': { code: 'gd', name: 'Normal gravity portal',  kind: 'gravity', grav: 1,  color: '#27c4ff', box: [0.2, -1, 0.8, 2] }
 };
+/* Portals of both kinds stand three squares tall. */
+const isTall = t => TYPES[t].kind === 'portal' || TYPES[t].kind === 'gravity';
 const TYPE_BY_CODE = Object.assign(Object.create(null), Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [t.code, k])));
 
 /* The name of the place an object takes up: its square, on its layer. */
@@ -197,7 +202,10 @@ class Run {
     this.mode = 'cube'; this.floor = 0; this.ceil = Infinity;
     // starting part-way: be in the gamemode of the last portal before that point
     const before = this.objects.filter(o => o.kind === 'portal' && o.x <= s.x && s.x > 0).sort((a, b) => a.x - b.x).pop();
+    const pull = this.objects.filter(o => o.kind === 'gravity' && o.x <= s.x && s.x > 0).sort((a, b) => a.x - b.x).pop();
+    if (pull) this.used.add(pull.i);
     if (before) { this.used.add(before.i); this.enter(TYPES[before.t].mode, before.y); this.grounded = s.y === this.floor; }
+    if (pull && TYPES[pull.t].grav === -1) { this.grav = -1; this.grounded = false; }
   }
 
   /* Change gamemode, as a portal at height y does. */
@@ -273,6 +281,12 @@ class Run {
     // 5. Portals.
     for (const o of objects) if (o.kind === 'portal' && !this.used.has(o.i) && this.touches(o)) {
       this.used.add(o.i); this.enter(TYPES[o.t].mode, o.y); this.on('portal', this, o);
+    }
+
+    for (const o of objects) if (o.kind === 'gravity' && !this.used.has(o.i) && this.touches(o)) {
+      this.used.add(o.i); const to = TYPES[o.t].grav;
+      if (this.grav !== to) { this.grav = to; this.vy *= 0.5; this.grounded = false; this.boost = 0; }
+      this.on('gravity', this, o);
     }
 
     // ...pads, which work by being touched, and triggers, which work by being passed at any height

@@ -176,7 +176,7 @@ class Renderer {
 
   /* A sprite is a canvas two cells wide with the object in the middle, leaving room for glow. */
   paintSprite(t, r, m, s, th) {
-    if (TYPES[t].kind === 'portal') return this.paintPortal(TYPES[t].mode, s);
+    if (isTall(t)) return this.paintPortal(t, s);
     const c = newCanvas(s * 2, s * 2), g = c.getContext('2d');
     g.translate(s, s); if (t !== 'block') g.rotate(r * Math.PI / 2); g.translate(-s / 2, -s / 2);
     const lw = Math.max(1.5, s * 0.065);
@@ -354,23 +354,30 @@ class Renderer {
   }
 
   /* A portal stands three squares tall, so its canvas is two wide and four high. */
-  paintPortal(mode, s) {
-    const c = newCanvas(s * 2, s * 4), g = c.getContext('2d'), col = MODES[mode].color;
+  paintPortal(t, s) {
+    const c = newCanvas(s * 2, s * 4), g = c.getContext('2d'), col = TYPES[t].color;
     g.translate(s, s * 2);
     const oval = (rx, ry) => { g.beginPath(); g.ellipse(0, 0, rx * s, ry * s, 0, 0, 7); };
     for (let i = 5; i > 0; i--) { g.fillStyle = rgba(col, 0.07); oval(0.5 + i * 0.09, 1.45 + i * 0.09); g.fill(); }
     const f = g.createLinearGradient(-s * 0.5, 0, s * 0.5, 0); f.addColorStop(0, rgba(col, 0.75)); f.addColorStop(1, rgba(col, 0.15));
     g.fillStyle = f; oval(0.5, 1.45); g.fill();
     for (const [w, k] of [[0.24, INK], [0.15, col], [0.05, '#fff']]) { g.lineWidth = w * s; g.strokeStyle = k; oval(0.5, 1.42); g.stroke(); }
-    g.scale(0.68, 0.68); g.translate(-s / 2, -s / 2); this.paintHero(g, mode, s);
+    this.paintInside(g, t, s, 0.68);
     return c;
   }
+  /* What a portal shows in its middle: the vehicle it gives you, or the way you will fall. */
+  paintInside(g, t, s, k) {
+    g.scale(k, k);
+    if (TYPES[t].mode) { g.translate(-s / 2, -s / 2); return this.paintHero(g, TYPES[t].mode, s); }
+    g.scale(1, TYPES[t].grav); g.lineCap = g.lineJoin = 'round';   // drawn pointing down
+    for (const [c, w] of [[INK, 0.34], ['#fff', 0.17]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(0, -s * 0.42); g.lineTo(0, s * 0.4); g.moveTo(-s * 0.3, s * 0.1); g.lineTo(0, s * 0.42); g.lineTo(s * 0.3, s * 0.1); g.stroke(); }
+  }
   /* For the editor's buttons: a rounder ring, so the vehicle inside is big enough to recognise. */
-  portalIcon(mode, s) {
-    const c = newCanvas(s * 2, s * 2), g = c.getContext('2d'), col = MODES[mode].color;
+  portalIcon(t, s) {
+    const c = newCanvas(s * 2, s * 2), g = c.getContext('2d'), col = TYPES[t].color;
     g.translate(s, s); g.beginPath(); g.ellipse(0, 0, s * 0.5, s * 0.62, 0, 0, 7);
     g.fillStyle = rgba(col, 0.28); g.fill(); g.lineWidth = s * 0.1; g.strokeStyle = col; g.stroke();
-    g.scale(0.62, 0.62); g.translate(-s / 2, -s / 2); this.paintHero(g, mode, s);
+    this.paintInside(g, t, s, 0.62);
     return c;
   }
   /* Draw an object's sprite centred on square (x, y). */
@@ -568,7 +575,7 @@ class Renderer {
 
   /* Small still pictures for buttons and cards. */
   icon(canvas, t, r = 0) {
-    const d = this.dpr, px = canvas.clientWidth || 44, s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : 0.72)), pic = TYPES[t].kind === 'portal' ? this.portalIcon(TYPES[t].mode, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
+    const d = this.dpr, px = canvas.clientWidth || 44, s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
     canvas.width = canvas.height = Math.round(px * d);
     canvas.getContext('2d').drawImage(pic, (canvas.width - pic.width) / 2, (canvas.height - pic.height) / 2);
   }
@@ -592,7 +599,7 @@ class Renderer {
       g.save(); g.translate(x + s / 2, y + s / 2); g.rotate(o.r * Math.PI / 2); g.translate(-s / 2, -s / 2);
       if (o.t === 'block' || o.t === 'slab') { g.fillStyle = th.block[1]; g.fillRect(0, 0, s + 1, o.t === 'slab' ? s / 2 : s + 1); g.fillStyle = th.edge; g.fillRect(0, 0, s + 1, 3); }
       else if (o.t === 'spike' || o.t === 'mini') { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(s * 0.05, s); g.lineTo(s / 2, o.t === 'mini' ? s * 0.5 : 0); g.lineTo(s * 0.95, s); g.fill(); }
-      else if (TYPES[o.t].kind === 'portal') { g.strokeStyle = MODES[TYPES[o.t].mode].color; g.lineWidth = s * 0.25; g.beginPath(); g.ellipse(s / 2, s / 2, s * 0.45, s * 1.4, 0, 0, 7); g.stroke(); }
+      else if (isTall(o.t)) { g.strokeStyle = TYPES[o.t].color; g.lineWidth = s * 0.25; g.beginPath(); g.ellipse(s / 2, s / 2, s * 0.45, s * 1.4, 0, 0, 7); g.stroke(); }
       else if (TYPES[o.t].kind === 'pad') { g.fillStyle = o.t === 'pad-yellow' ? '#ffd91a' : '#27c4ff'; g.fillRect(s * 0.1, s * 0.7, s * 0.8, s * 0.3); }
       else { g.fillStyle = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[o.t]; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(s / 2, s / 2, s * 0.4, 0, 7); g.fill(); g.stroke(); }
       g.restore();
