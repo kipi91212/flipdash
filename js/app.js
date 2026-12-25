@@ -1,0 +1,530 @@
+/* app.js: screens, controls, the running game and the main loop. */
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const icon = name => { const t = document.createElement('template'); t.innerHTML = `<svg><use href="#i-${name}"/></svg>`; return t.content.firstChild; };
+const button = (cls, iconName, text, go) => { const b = el('button', cls); if (iconName) b.append(icon(iconName)); if (text) b.append(text); b.onclick = go; return b; };
+
+/* The run shown behind the title: a small level and when to press (simulation step, direction). */
+const DEMO = {
+  code: 'FD1|Demo|sunburst|0|b 50,0 51,0 52,0 53,0 56,0 56,1 57,0 57,1 58,0 58,1 59,0 59,1 62,0 62,1 62,2 63,0 63,1 63,2 64,0 64,1 64,2 65,0 65,1 65,2 66,0 66,1 66,2 67,0 67,1 67,2 79,0 80,0 92,0 93,0 94,0 95,0 96,0 97,0 98,0 99,0 100,0 101,0 102,0 103,0 104,0|s 16,0 28,0 39,0 40,0 78,0 98,1|m 27,0 54,0 55,0 60,0 61,0 81,0',
+  presses: [[342, 'up'], [606, 'up'], [876, 'up'], [1128, 'up'], [1242, 'up'], [1386, 'up'], [1776, 'up'], [2100, 'up'], [2238, 'up']]
+};
+
+const App = {
+  screen: 'menu', R: null, card: 0,
+  controls: new Controls(),
+  held: { up: false, down: false, right: false },   // arrow keys physically down
+
+  /* ---------- Screens ---------- */
+  show(name) {
+    if (this.screen === 'online') this.onlineScroll = $('o-list').scrollTop;
+    for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
+    this.screen = name;
+    if (['menu', 'select', 'mine', 'online'].includes(name)) { Play.stop(); Demo.start(name === 'menu'); }
+    if (name === 'menu') this.R.setTheme('sunburst');
+    if (name === 'select') this.drawCards();
+    if (name === 'mine') this.drawList();
+    if (name === 'online') this.openOnline();
+    if (name === 'edit') { Sound.stop(); Editor.dirty = true; Editor.paletteUi(); }
+  },
+  toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => t.classList.remove('on'), 2600); },
+  /* Open a dialog; `actions` maps a button's value to what it does. A missing or falsy result closes it. */
+  dialog(id, actions = {}, onClose) {
+    const d = $(id);
+    d.onclick = e => { const b = e.target.closest('button[value]'); if (!b || !d.contains(b)) return; const keep = actions[b.value]?.(); if (!keep) d.close(b.value); };
+    d.onclose = () => { d.onclose = null; onClose?.(d.returnValue); };
+    d.returnValue = ''; if (!d.open) d.showModal();
+    return d;
+  },
+  dialogOpen: () => !!document.querySelector('dialog[open]'),
+
+  /* ---------- Main levels ---------- */
+  drawCards() {
+    const box = $('cards'); box.textContent = '';
+    MAIN_LEVELS.forEach((m, i) => {
+      const level = decodeLevel(m.code), p = Store.progress[m.id] || { best: 0, attempts: 0 }, c = el('article', 'card'), pic = el('div', 'pic'), cv = el('canvas'), info = el('div', 'info');
+      const h = el('h3', '', m.name); if (m.placeholder) h.append(el('span', 'tag', 'Placeholder'));
+      const line = el('div', 'level'), pips = el('span', 'pips'); pips.setAttribute('role', 'img'); pips.setAttribute('aria-label', `Difficulty ${m.difficulty} of 5`);
+      for (let k = 1; k <= 5; k++) pips.append(el('i', k <= m.difficulty ? 'on' : ''));
+      line.append(pips, m.blurb, el('span', '', p.attempts + (p.attempts === 1 ? ' attempt' : ' attempts')));
+      const best = el('div', 'best'), fill = el('i'); fill.style.width = p.best + '%'; best.append(fill, el('span', '', p.best >= 100 ? 'Complete' : 'Best ' + p.best + '%'));
+      const acts = el('div', 'acts');
+      acts.append(button('btn main', 'play', 'Play', () => this.playMain(i)), button('btn', 'build', 'Copy to editor', () => this.newLevel({ name: m.name + ' copy', code: m.code })));
+      info.append(h, line, best, acts); pic.append(cv); c.append(pic, info); box.append(c);
+      Renderer.miniature(cv, level);
+    });
+    this.goCard(this.card, 'instant');
+  },
+  goCard(i, behavior = 'smooth') {
+    this.card = clamp(i, 0, MAIN_LEVELS.length - 1);
+    const box = $('cards'), c = box.children[this.card];
+    if (c) box.scrollTo({ left: c.offsetLeft - box.children[0].offsetLeft, behavior: calmMotion.matches ? 'instant' : behavior });
+    this.cardUi();
+  },
+  cardUi() { $('prev').disabled = this.card === 0; $('next').disabled = this.card === MAIN_LEVELS.length - 1; this.R.setTheme(decodeLevel(MAIN_LEVELS[this.card].code).theme); },
+  playMain(i) { const m = MAIN_LEVELS[i]; this.card = i; Play.begin({ level: decodeLevel(m.code), name: m.name, where: 'main', id: m.id }); },
+
+  /* ---------- My levels ---------- */
+  drawList() {
+    const box = $('list'), list = Store.list(); box.textContent = '';
+    $('saved').textContent = { account: 'Saved to your account, so they are on your other devices too.', error: 'The last change could not be saved. Download the level to be safe.', here: 'Saved in this browser only.' }[Store.place];
+    if (!list.length) { const e = el('div', 'card empty'); e.append(el('h3', '', 'No levels yet'), el('p', '', 'Start with an empty level, or open a main level with “Copy to editor”.'), button('btn main', 'plus', 'New level', () => this.newLevel())); box.append(e); }
+    for (const l of list) {
+      let level; try { level = decodeLevel(l.code); } catch (e) { continue; }
+      const c = el('article', 'card'), pic = el('div', 'pic'), cv = el('canvas'), info = el('div', 'info'), acts = el('div', 'acts');
+      const bin = button('round', 'trash', '', () => this.askDelete(l)); bin.setAttribute('aria-label', 'Delete ' + l.name);
+      const save = button('btn save', 'down', 'Download', () => this.shareLevel(level));
+      acts.append(button('btn main', 'build', 'Edit', () => this.edit(l.id)), button('btn', 'play', 'Play', () => Play.begin({ level, name: l.name, where: 'mine', id: l.id })), save, bin);
+      if (Online.possible) acts.append(button('btn post', 'globe', l.online ? 'Online: update or remove' : 'Post online', () => this.postLevel(l)));
+      info.append(el('h3', '', l.name), el('div', 'meta', `${level.objects.length} objects, best ${l.best || 0}%`), acts); pic.append(cv); c.append(pic, info); box.append(c);
+      Renderer.miniature(cv, level);
+    }
+  },
+  newLevel(from) {
+    const names = new Set(Store.list().map(l => l.name)); let n = 1; while (names.has('My level ' + n)) n++;
+    const l = { id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: 'My level ' + n, best: 0, attempts: 0, ...from };
+    l.code ||= encodeLevel({ name: l.name, theme: Object.keys(THEMES)[(n - 1) % 5], song: (n - 1) % SONGS.length, objects: [] });
+    Store.saveLevel(l); this.edit(l.id);
+  },
+  edit(id) { const l = Store.levels[id]; if (!l || l.deleted) return this.show('mine'); Editor.open(l); this.show('edit'); },
+  askDelete(l) { $('d-delete').querySelector('p').textContent = `“${l.name}” will be gone for good.` + (l.online ? ' The copy you posted stays in Online levels.' : ''); this.dialog('d-delete', { delete: () => { Store.removeLevel(l.id); this.drawList(); } }); },
+  importLevel() {
+    const input = $('c-in'), file = $('c-file'), err = $('d-import').querySelector('.error'); input.value = file.value = ''; err.textContent = '';
+    const add = text => { const d = decodeLevel(text); this.newLevel({ name: d.name, code: encodeLevel(d) }); };
+    file.onchange = async () => {
+      const f = file.files[0]; if (!f) return;
+      err.textContent = '';
+      try { if (f.size > 4e6) throw new Error('That is not a Flipdash level.'); const text = await f.text(); if (!$('d-import').open) return; add(text); $('d-import').close(); }
+      catch (e) { err.textContent = e.message; }
+      file.value = '';   // so that the same file can be chosen again
+    };
+    this.dialog('d-import', { file: () => { file.click(); return true; }, add: () => { try { add(input.value); } catch (e) { err.textContent = e.message; return true; } } });
+  },
+
+  /* ---------- Online levels ---------- */
+  online: { levels: [], last: null, more: false, busy: false, error: '', at: 0 },
+  openOnline() {
+    this.R.setTheme('lagoon');
+    if (Online.ready && Date.now() - this.online.at > 120000 && !this.online.busy) this.fetchOnline(true);
+    else { this.drawOnline(); $('o-list').scrollTop = this.onlineScroll || 0; }
+  },
+  async fetchOnline(fresh) {
+    const o = this.online; if (o.busy || !Online.ready) return;
+    if (fresh) { o.levels = []; o.last = null; this.onlineScroll = 0; }
+    o.busy = true; o.error = ''; this.drawOnline();
+    try {
+      const page = await Online.list(o.last), have = new Set(o.levels.map(l => l.id));
+      o.levels.push(...page.levels.filter(l => !have.has(l.id))); o.last = page.last; o.more = page.more; if (fresh) o.at = Date.now();
+    } catch (e) { o.error = e.message; o.at = 0; }
+    o.busy = false; if (this.screen === 'online') this.drawOnline();
+  },
+  drawOnline() {
+    const box = $('o-list'), o = this.online, top = box.scrollTop; box.textContent = ''; $('o-refresh').disabled = o.busy || !Online.ready;
+    const note = (title, text, ...more) => { const e = el('div', 'card empty'); e.append(el('h3', '', title)); if (text) e.append(el('p', '', text)); e.append(...more); box.append(e); };
+    if (!Online.ready) return note('Not set up yet', 'Online levels need a server first. The steps are in server/SETUP.md.');
+    for (const l of o.levels) {
+      const c = el('article', 'card'), pic = el('div', 'pic'), cv = el('canvas'), info = el('div', 'info'), acts = el('div', 'acts');
+      acts.append(button('btn main', 'play', 'Play', () => Play.begin({ level: l.level, name: l.name, where: 'online', id: l.id })));
+      if (l.uid === Online.uid) { const bin = button('round', 'trash', '', () => this.askTakeDown(l)); bin.setAttribute('aria-label', 'Take ' + l.name + ' offline'); acts.append(bin); }
+      info.append(el('h3', '', l.name), el('div', 'meta', `by ${l.author}. ${l.level.objects.length} objects, best ${Store.progress[l.id]?.best || 0}%`), acts); pic.append(cv); c.append(pic, info); box.append(c);
+      Renderer.miniature(cv, l.level);
+    }
+    if (o.error) note('Something went wrong', o.error, button('btn main', 'turn', 'Try again', () => this.fetchOnline(!o.levels.length)));
+    else if (o.busy) { if (!o.levels.length) note('Loading levels'); else box.append(el('div', 'more tag', 'Loading more')); }
+    else if (o.more) box.append(button('btn more', 'plus', 'Show more', () => this.fetchOnline(false)));
+    else if (!o.levels.length) note('No levels yet', 'Be the first: build a level, then press “Post online” in My levels.', button('btn main', 'build', 'My levels', () => this.show('mine')));
+    box.scrollTop = top;
+  },
+  /* After one of your levels went up, changed or came down. */
+  forgetOnline(id) { this.online.levels = this.online.levels.filter(l => l.id !== id); this.online.at = 0; },
+  unlink(id) { for (const m of Store.list()) if (m.online?.id === id) { delete m.online; Store.saveLevel(m); } },
+  askTakeDown(l) {
+    $('d-delete').querySelector('p').textContent = `“${l.name}” will be removed from Online levels for everyone.`;
+    const remove = async () => {
+      try { await Online.remove(l.id); this.unlink(l.id); this.forgetOnline(l.id); if (this.screen === 'online') this.fetchOnline(true); this.toast('Taken offline'); } catch (e) { this.toast(e.message); }
+    };
+    this.dialog('d-delete', { delete: () => { remove(); } });   // returns nothing, so the box closes at once
+  },
+  postLevel(l) {
+    if (!Online.ready) return this.toast('Online levels are not set up yet.');
+    const d = $('d-post'), nick = $('o-nick'), err = d.querySelector('.error'), go = d.querySelector('[value=post]'), off = d.querySelector('[value=remove]');
+    const level = decodeLevel(l.code), mine = () => l.online && l.online.uid === Online.uid;   // a copy posted from an account this browser no longer has cannot be changed
+    d.querySelector('h2').textContent = mine() ? 'Update online level' : 'Post online'; d.querySelector('.stat').textContent = mine() ? `“${l.name}” is online. Update it to match your latest changes.` : `Anyone will be able to play “${l.name}”.`;
+    go.replaceChildren(icon('globe'), mine() ? 'Update level' : 'Post level'); off.hidden = !mine(); err.textContent = ''; nick.value = Store.settings.nickname;
+    let busy = false;
+    const run = async (work, done) => {
+      if (busy) return; busy = true; go.disabled = off.disabled = true; err.textContent = '';
+      try { await work(); Store.saveLevel(l); this.forgetOnline(l.online?.id); if (d.open) d.close(); this.toast(done); if (this.screen === 'mine') this.drawList(); }
+      catch (e) {
+        if (e.code === 'NOT_FOUND') { delete l.online; Store.saveLevel(l); go.replaceChildren(icon('globe'), 'Post again'); off.hidden = true; }
+        err.textContent = e.message; if (!d.open) this.toast(e.message);
+      }
+      busy = false; go.disabled = off.disabled = false;
+    };
+    this.dialog('d-post', {
+      post: () => {
+        const author = nick.value.replace(/\s+/g, ' ').trim();
+        if (!author) { err.textContent = 'Type a nickname first.'; nick.focus(); return true; }
+        Store.settings.nickname = author; Store.keep('settings');
+        if (!level.objects.some(o => o.t !== 'start')) { err.textContent = 'This level is empty. Build something first.'; return true; }
+        if (l.code.length > Online.MAX_CODE) { err.textContent = 'This level is too big to post.'; return true; }
+        run(async () => { if (mine()) await Online.update(l.online.id, l.name, author, l.code); else l.online = await Online.post(l.name, author, l.code); }, mine() ? 'Online level updated' : 'Posted! Find it in Online levels.');
+        return true;
+      },
+      remove: () => { run(async () => { const id = l.online.id; await Online.remove(id); this.forgetOnline(id); delete l.online; }, 'Taken offline'); return true; }
+    });
+  },
+  testLevel() {
+    Editor.save();
+    const level = Editor.level(), s = level.objects.find(o => o.t === 'start');
+    Play.begin({ level, name: Editor.meta.name, where: 'test', id: Editor.id, start: s && { x: s.x, y: s.y } });
+  },
+  levelSettings() {
+    const m = Editor.meta, songs = $('l-song'), themes = $('l-themes'), listen = $('l-listen'); let playing = false;
+    $('l-name').value = m.name; $('l-name').oninput = e => { m.name = e.target.value.trim() || 'Untitled'; Editor.changed(); };
+    songs.textContent = ''; SONGS.forEach((s, i) => songs.append(new Option(s.name, i))); songs.value = m.song;
+    const hear = on => { playing = on; listen.textContent = on ? 'Stop' : 'Listen'; on ? Sound.start(m.song) : Sound.stop(); };
+    songs.onchange = () => { m.song = +songs.value; Editor.changed(); if (playing) hear(true); };
+    listen.onclick = () => hear(!playing); hear(false);
+    themes.textContent = '';
+    for (const [k, t] of Object.entries(THEMES)) {
+      const b = el('button'); b.type = 'button'; b.title = t.name; b.setAttribute('aria-label', t.name); b.setAttribute('aria-pressed', k === m.theme);
+      b.style.background = `linear-gradient(${t.sky.join()} 68%, ${t.ground[0]} 68%)`;
+      b.onclick = () => { m.theme = k; Editor.changed(); for (const o of themes.children) o.setAttribute('aria-pressed', o === b); }; themes.append(b);
+    }
+    this.dialog('d-level', {}, v => { hear(false); if (v === 'share') this.shareLevel(Editor.level()); });
+  },
+  /* ---------- Sharing: a level is a small text file holding its level code ----------
+   * On claude.ai the page has to ask for a download, and some viewers are not given them
+   * (`saver` stays null): they get the code to copy instead. */
+  saver: null,
+  async findSaver() {
+    if (!window.claude?.use) { this.saver = { save: ({ filename, data }) => { const a = el('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'text/plain' })); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000); } }; return; }
+    try { this.saver = await window.claude.use('downloads'); } catch (e) { /* no downloads here */ }
+  },
+  async shareLevel(level) {
+    if (!this.saver) return this.showCode(level);
+    const name = (level.name || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '') || 'Level';
+    try { await this.saver.save({ filename: name + '.txt', data: encodeLevel(level) + '\n' }); this.toast('Level downloaded'); }
+    catch (e) {
+      if (e?.code === 'declined') return;
+      if (e?.code === 'rate_limited') return this.toast('Please wait a moment, then try again.');
+      this.showCode(level);
+    }
+  },
+  showCode(level) {
+    const out = $('c-out'); out.value = encodeLevel(level);
+    this.dialog('d-code', { copy: () => {
+      const manual = () => { out.focus(); out.select(); this.toast('Copying is blocked here. The code is selected: copy it by hand.'); };
+      if (!navigator.clipboard) { manual(); return true; }
+      navigator.clipboard.writeText(out.value).then(() => { $('d-code').close(); this.toast('Level code copied'); }, manual); return true;
+    } });
+  },
+  openSettings(after) {
+    const s = Store.settings;
+    for (const k of ['music', 'effects', 'swipe']) { const i = $('s-' + k); i.value = s[k]; i.oninput = () => { s[k] = +i.value; this.applySettings(); if (k === 'effects') Sound.fx('tap'); }; }
+    $('s-flip').value = s.ceilingJump; $('s-flip').onchange = e => { s.ceilingJump = e.target.value; this.applySettings(); if (Play.run) Play.run.flipJump = s.ceilingJump; };
+    this.dialog('d-settings', {}, after);
+  },
+  applySettings() { Sound.music = Store.settings.music / 100; Sound.effects = Store.settings.effects / 100; Sound.volumes(); Store.keep('settings'); }
+};
+
+/* ---------- Touch: a jump is a change in the finger's y position, never a tap ----------
+ * Each finger remembers where it started. Once it has moved up, down or right by the swipe
+ * distance, that direction is "pressed" and stays pressed until the finger lifts or moves back the other way,
+ * exactly like holding an arrow key. The game reads it whenever the cube can jump. */
+const Swipe = {
+  fingers: new Map(), owner: null,
+  AXES: { up: [0, -1], down: [0, 1], right: [1, 0], left: [-1, 0] },
+  down(e) { this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, dir: null }); },
+  move(e) {
+    const f = this.fingers.get(e.pointerId), T = Store.settings.swipe;
+    if (!f) return;
+    const dx = e.clientX - f.x, dy = e.clientY - f.y, main = Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'up' : 'down') : (dx < 0 ? 'left' : 'right');
+    if (!f.dir) { if (Math.max(Math.abs(dx), Math.abs(dy)) >= T) this.fire(e, f, main); return; }
+    // (f.x, f.y) follows the finger along the direction already swiped, and forgets sideways drift
+    const [ux, uy] = this.AXES[f.dir], along = dx * ux + dy * uy;
+    if (along > 0) {
+      const side = ux ? dy : dx, pull = Math.sign(side) * Math.min(Math.abs(side), along);
+      f.x += ux ? along * ux : pull; f.y += uy ? along * uy : pull;
+    }
+    const rx = e.clientX - f.x, ry = e.clientY - f.y, turn = Math.abs(ry) >= Math.abs(rx) ? (ry < 0 ? 'up' : 'down') : (rx < 0 ? 'left' : 'right');
+    if (turn !== f.dir && Math.max(Math.abs(rx), Math.abs(ry)) >= T) return this.fire(e, f, turn);
+    // swiping the same way again without lifting: come back a little first, then go again
+    const c = e.clientX * ux + e.clientY * uy;
+    if (f.low != null || along <= -T / 2) f.low = Math.min(f.low ?? c, c);
+    if (f.low != null && c - f.low >= T) this.fire(e, f, f.dir);
+  },
+  fire(e, f, dir) {
+    const c = App.controls;
+    if (this.owner === e.pointerId && f.dir !== dir) this.let(f.dir, 0);
+    f.x = e.clientX; f.y = e.clientY; f.dir = dir; f.low = null; this.owner = e.pointerId;
+    if (dir !== 'left') c.press(dir);
+  },
+  let(dir, linger) { if (dir === 'right') App.controls.releaseRight(linger); else if (dir !== 'left') App.controls.release(linger); },
+  up(e) { const f = this.fingers.get(e.pointerId); if (!f) return; this.fingers.delete(e.pointerId); if (this.owner !== e.pointerId) return; this.owner = null; this.let(f.dir, 0.11); },
+  clear() { this.fingers.clear(); this.owner = null; }
+};
+
+/* Where the camera sits, for playing and for the title screen. */
+function frameWorld(R, runX, camY, endX, startX) {
+  const W = R.cssW, H = R.cssH, tall = H > W * 1.1;
+  const cell = Math.max(14, Math.min(H / 11, W / 12.5)), base = H * (tall ? 0.66 : 0.77), left = tall ? cell * 2.6 : Math.min(W * 0.3, cell * 6.2);
+  const x = endX ? Math.max(startX, Math.min(runX, endX - (W - left) / cell + 1.6)) : runX;
+  return { cell, base, left, x, y: camY, rows: base / cell };
+}
+
+/* ---------- A level being played ---------- */
+const Play = {
+  run: null, job: null, paused: false,
+  begin(job) {
+    this.job = job; this.attempt = 0; this.jumps = 0; this.paused = false; this.trace = [];
+    this.cols = Renderer.index(job.level.objects);
+    App.R.setTheme(job.level.theme);
+    App.show('play'); document.activeElement?.blur(); $('view').focus({ preventScroll: true });
+    $('p-stop').hidden = job.where !== 'test'; $('p-pause').hidden = job.where === 'test';
+    this.restart(true);
+  },
+  restart(first) {
+    const { level, start } = this.job, c = App.controls;
+    this.attempt++;
+    c.reset(); if (!first && (App.held.up || App.held.down)) c.fallBack(App.held.up ? 'up' : 'down');
+    if (!first && App.held.right) c.press('right');
+    this.run = new Run(level, { start, flipJump: Store.settings.ceilingJump, on: (e, ...a) => this.event(e, ...a) });
+    this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null;
+    this.saved = false; $('flash').style.opacity = 0;
+    Sound.start(level.song, this.run.startX / PHYS.speed);
+  },
+  stop() { this.run = null; this.job = null; Sound.stop(); Swipe.clear(); App.controls.reset(); },
+
+  spray(n, x, y, color, power, up = 0) {
+    for (let i = 0; i < n && this.parts.length < 240; i++) { const a = Math.random() * 6.3, v = power * (0.3 + Math.random()); this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v + up, size: 0.12 + Math.random() * 0.2, life: 0.35 + Math.random() * 0.45, max: 0.8, spin: 14 * (Math.random() - 0.5), color, fall: 14 }); }
+  },
+  ring(x, y, size, color, life = 0.45) { this.parts.push({ x, y, ring: size, life, max: life, color, vx: 0, vy: 0, fall: 0 }); },
+
+  event(e, run, a) {
+    const t = App.R.theme, cx = run.x + 0.5, cy = run.y + 0.5;
+    if (e === 'jump') { this.jumps++; this.squash = -0.14; this.spray(5, cx, run.grav > 0 ? run.y : run.y + 1, t.edge, 2.5); }
+    if (e === 'land') { this.trailOn = false; if (a > 8) { this.squash = 0.16; this.spray(6, cx, run.grav > 0 ? run.y : run.y + 1, t.edge, 3); } }
+    if (e === 'flip' || e === 'teleport') { this.jumps++; Sound.fx(e === 'flip' ? 'tap' : 'teleport'); }
+    if (e === 'teleport') { const y0 = Math.min(a, run.y), n = Math.abs(run.y - a); for (let i = 0; i <= n; i += 0.5) this.spray(2, cx, y0 + i + 0.5, MODES.spider.color, 3); this.squash = -0.2; }
+    if (e === 'portal') {
+      const M = MODES[run.mode];
+      this.ring(a.x + 0.5, a.y + 0.5, 2.6, M.color, 0.5); this.spray(16, a.x + 0.5, a.y + 0.5, M.color, 7); Sound.fx('portal');
+      if (run.ceil < Infinity) { this.shown = { floor: run.floor, ceil: run.ceil }; this.roomOpen = 0; }
+    }
+    if (e === 'orb') {
+      const color = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[a.t];
+      this.jumps++; this.used.add(a.x + ',' + a.y); this.trailOn = true; this.trailColor = color; this.squash = -0.18;
+      this.ring(a.x + 0.5, a.y + 0.5, 1.9, color); this.ring(a.x + 0.5, a.y + 0.5, 1.2, '#ffffff', 0.3); this.spray(12, a.x + 0.5, a.y + 0.5, color, 6); Sound.fx(a.t);
+    }
+    if (e === 'die') {
+      this.shake = 1; this.after = 0; this.spray(26, cx, cy, '#2be8bb', 9, 3); this.spray(12, cx, cy, '#ffffff', 7, 3); this.ring(cx, cy, 3.4, '#ffffff', 0.5); this.ring(cx, cy, 2.2, t.hot, 0.4);
+      Sound.stop(0.08); Sound.fx('die'); this.finish(Math.floor(run.progress * 100));
+    }
+    if (e === 'win') { this.after = 0; this.ring(cx, cy, 6, '#ffffff', 0.8); this.spray(40, cx, cy, t.sun, 12, 4); Sound.stop(0.6); Sound.fx('win'); this.finish(100); }
+  },
+  finish(percent) {
+    this.saved = true;
+    const { where, id } = this.job;
+    if (where === 'test') return;
+    if (Store.record(where, id, Math.min(percent, this.run.state === 'won' ? 100 : 99), 1) && percent < 100 && percent > 0) App.toast(`New best: ${percent}%`);
+  },
+
+  update(dt) {
+    const run = this.run;
+    if (!run || this.paused) return;
+    if (run.state === 'run') {
+      this.acc += dt;
+      while (this.acc >= PHYS.step && run.state === 'run') {
+        run.step(App.controls); this.acc -= PHYS.step;
+        if (this.job.where === 'test' && this.path.length < 20000 && Math.round(run.time * 240) % 5 === 0) this.path.push([run.x, run.y]);
+      }
+      if (run.state !== 'run') this.path.push([run.x, run.y]);
+      const M = MODES[run.mode];
+      if (run.dash) { this.trailOn = true; this.trailColor = '#3dff7a'; } else if (run.mode === 'wave' || run.mode === 'ship') { this.trailOn = true; this.trailColor = M.color; }
+      this.roomOpen = clamp(this.roomOpen + (run.ceil < Infinity ? dt : -dt) * 4, 0, 1);
+      if (this.trailOn) this.ribbon.push({ x: run.x + 0.5, y: run.y + 0.5, life: 1, color: this.trailColor });
+      else if (this.ribbon.length) this.ribbon.at(-1).gap = true;
+      this.dust += dt;
+      if (run.grounded && this.dust > 0.045) { this.dust = 0; this.parts.push({ x: run.x + 0.1, y: run.grav > 0 ? run.y + 0.08 : run.y + 0.92, vx: 1 + Math.random() * 2, vy: run.grav * (0.6 + Math.random() * 2), size: 0.1 + Math.random() * 0.1, life: 0.32, max: 0.4, spin: 8, color: App.R.theme.edge, fall: 0 }); }
+    } else {
+      this.after += dt;
+      if (run.state === 'dead' && this.after > 0.75) { if (this.job.where === 'test') Editor.trace = this.path; this.restart(); return; }
+      if (run.state === 'won') { run.px = run.x += PHYS.speed * dt * 0.6; if (this.after > 1.1 && !App.dialogOpen()) this.won(); }
+    }
+    for (const p of this.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= p.fall * dt; }
+    this.parts = this.parts.filter(p => p.life > 0);
+    for (const p of this.ribbon) p.life -= dt * 2.4;
+    this.ribbon = this.ribbon.filter(p => p.life > 0);
+    this.shake = Math.max(0, this.shake - dt * 3); this.squash *= Math.exp(-dt * 11);
+    // follow the cube up and down once it leaves the middle band
+    const f = frameWorld(App.R, 0, 0), high = f.rows * 0.56, low = 1.2;
+    const want = run.ceil < Infinity ? Math.max(0, (run.floor + run.ceil) / 2 - (f.base - App.R.cssH / 2) / f.cell) : Math.max(0, run.y > this.camY + high ? run.y - high : run.y < this.camY + low ? run.y - low : this.camY);
+    this.camY += (want - this.camY) * (1 - Math.exp(-dt * 7));
+    $('meter').firstElementChild.style.transform = `scaleX(${run.progress})`; $('percent').textContent = Math.floor(run.progress * 100) + '%';
+  },
+
+  draw() {
+    const run = this.run, R = App.R;
+    if (!run) return;
+    const k = clamp(this.acc / PHYS.step, 0, 1), x = run.px + (run.x - run.px) * k, y = run.py + (run.y - run.py) * k, ang = run.pangle + (run.angle - run.pangle) * k;
+    const f = frameWorld(R, x, this.camY, run.endX, run.startX), beat = run.time * SONGS[this.job.level.song % SONGS.length].bpm / 60, calm = calmMotion.matches, pulse = calm ? 0 : (1 - beat % 1) ** 2;
+    const sh = calm ? 0 : this.shake ** 2 * f.cell * 0.28;
+    R.look(f.x, f.y, f.cell, f.left + (Math.random() - 0.5) * sh, f.base + (Math.random() - 0.5) * sh);
+    R.background(run.time, pulse); R.ground();
+    if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2);
+    R.worldText('Attempt ' + this.attempt, run.startX + 5.5, 4.6, 0.75);
+    R.gate(run.endX, run.time, pulse);
+    R.trail(this.ribbon);
+    R.objects(this.cols, { used: this.used, pulse, time: run.time, enter: true });
+    if (run.state !== 'dead') R.cube(x, y, ang, this.squash, run.state === 'won' ? Math.max(0, 1 - this.after * 1.6) : 1, run.mode, run.grav < 0 && !['cube', 'ball', 'wave'].includes(run.mode));
+    R.particles(this.parts);
+    if (run.state === 'won') $('flash').style.opacity = calm ? 0 : clamp(this.after * 1.4 - 0.4, 0, 0.85);
+  },
+
+  /* ---------- Pause, win, leave ---------- */
+  pause() {
+    if (App.screen !== 'play' || this.paused || !this.run || this.run.state === 'won' || App.dialogOpen()) return;
+    if (this.job.where === 'test') return;
+    this.paused = true; const at = this.run.time + this.run.startX / PHYS.speed; Sound.stop(0.05);
+    App.controls.reset(); Swipe.clear(); App.held.up = App.held.down = App.held.right = false;
+    const d = $('d-pause'), b = this.job.where === 'mine' ? Store.levels[this.job.id] : Store.progress[this.job.id];
+    d.querySelector('h2').textContent = this.job.name;
+    d.querySelector('.stat').textContent = `Attempt ${this.attempt}, ${Math.floor(this.run.progress * 100)}% so far. Best ${b?.best || 0}%.`;
+    const resume = () => { this.paused = false; if (this.run?.state === 'run') Sound.start(this.job.level.song, at); $('view').focus({ preventScroll: true }); };
+    const open = () => App.dialog('d-pause', {}, v => {
+      if (v === 'restart') { this.paused = false; this.restart(); } else if (v === 'exit') { this.paused = false; this.leave(); } else if (v === 'settings') App.openSettings(open); else resume();
+    });
+    open();
+  },
+  won() {
+    const { where, id } = this.job, d = $('d-win'), i = MAIN_LEVELS.findIndex(m => m.id === id), next = where === 'main' && i < MAIN_LEVELS.length - 1;
+    if (where === 'test') Editor.trace = this.path;
+    d.querySelector('.stat').textContent = `${this.job.name}\n${this.attempt} ${this.attempt === 1 ? 'attempt' : 'attempts'}, ${this.jumps} jumps, ${Math.round(this.run.time)} seconds`;
+    const b = d.querySelector('[value=next]'), again = d.querySelector('[value=again]'); b.replaceChildren(icon(next ? 'next' : where === 'test' ? 'build' : 'back'), next ? 'Next level' : where === 'test' ? 'Keep editing' : 'Back to levels');
+    again.hidden = false; const exit = d.querySelector('[value=exit]'); exit.hidden = !next; exit.lastElementChild.textContent = 'Back to levels';
+    App.dialog('d-win', {}, v => { if (v === 'again') { this.attempt = 0; this.jumps = 0; this.restart(); } else if (v === 'next' && next) App.playMain(i + 1); else this.leave(); });
+  },
+  leave() {
+    const { where } = this.job;
+    if (where === 'test') { if (this.path.length > 1 && this.run.state === 'run') Editor.trace = this.path; this.stop(); App.show('edit'); Editor.refresh(); }
+    else App.show(where === 'main' ? 'select' : where);
+  }
+};
+
+/* ---------- The title screen's cube ---------- */
+const Demo = {
+  run: null, shift: 0,
+  start(withLevel) {
+    if (!this.level) { this.level = decodeLevel(DEMO.code); this.cols = Renderer.index(this.level.objects); }
+    this.on = withLevel; if (!this.run) this.again(0);
+  },
+  again(shift) { this.shift = shift; this.run = new Run(this.level); this.controls = new Controls(); this.n = 0; this.acc = 0; this.q = DEMO.presses.slice(); },
+  update(dt) {
+    for (this.acc += dt; this.acc >= PHYS.step; this.acc -= PHYS.step) {
+      const press = this.q[0]?.[0] === this.n && this.q.shift();
+      if (press) this.controls.press(press[1]);
+      this.run.step(this.controls); this.n++;
+      if (press) this.controls.release(0);
+      if (this.run.state !== 'run') { this.again(this.run.state === 'won' ? this.shift + this.run.x : this.shift); return; }
+    }
+  },
+  draw() {
+    const R = App.R, r = this.run, f = frameWorld(R, r.x, 0), t = (this.shift + r.x) / PHYS.speed;
+    if (!this.on) { R.look(0, 0, f.cell, f.left, f.base); R.background(t, 0, t * 2); R.ground(t * 2 % 6); return; }
+    R.look(r.x, 0, f.cell, f.left, f.base);
+    R.background(t, 0, this.shift + r.x); R.ground(); R.objects(this.cols, { time: t }); R.cube(r.x, r.y, r.angle);
+  }
+};
+
+/* ---------- Main loop ---------- */
+let lastTime = 0;
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000)); lastTime = now;
+  Sound.tick();
+  if (App.screen === 'play') { Play.update(dt); if (App.screen === 'play') Play.draw(); }
+  else if (App.screen === 'edit') Editor.frame();
+  else { if (!calmMotion.matches) Demo.update(dt); Demo.draw(); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Wiring ---------- */
+function wire() {
+  const view = $('view'), click = (id, f) => { $(id).onclick = f; };
+  addEventListener('pointerdown', () => Sound.unlock(), true); addEventListener('keydown', () => Sound.unlock(), true);
+  addEventListener('pointerup', () => Sound.unlock(), true);
+  addEventListener('click', e => { if (e.target.closest?.('button') && App.screen !== 'edit') Sound.fx('tap'); });
+
+  view.addEventListener('pointerdown', e => {
+    if (App.screen === 'play') { if (e.pointerType !== 'mouse') Swipe.down(e); return; }
+    if (App.screen === 'edit') { document.activeElement?.blur(); try { view.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ } Editor.down(e); }
+  });
+  view.addEventListener('pointermove', e => { if (App.screen === 'play') Swipe.move(e); else if (App.screen === 'edit') Editor.move(e); });
+  for (const type of ['pointerup', 'pointercancel']) view.addEventListener(type, e => { if (App.screen === 'play') Swipe.up(e); else if (App.screen === 'edit') Editor.up(e, type === 'pointercancel'); });
+  view.addEventListener('pointerleave', () => { Editor.hover = null; Editor.dirty = true; });
+  view.addEventListener('wheel', e => { if (App.screen === 'edit') Editor.wheel(e); }, { passive: false });
+  view.addEventListener('contextmenu', e => e.preventDefault());
+  view.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+  const arrow = k => k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : k === 'ArrowRight' ? 'right' : null;
+  addEventListener('keydown', e => {
+    if (App.dialogOpen()) return;
+    const typing = /^(TEXTAREA|SELECT)$/.test(e.target.tagName) || (e.target.tagName === 'INPUT' && e.target.type === 'text');
+    if (typing) return;
+    if (App.screen === 'play') {
+      const dir = arrow(e.key);
+      if (dir) { e.preventDefault(); if (!e.repeat) { App.held[dir] = true; App.controls.press(dir); } }
+      else if (e.key === 'Escape' || e.key.toLowerCase() === 'p') { e.preventDefault(); Play.job.where === 'test' ? Play.leave() : Play.pause(); }
+    } else if (App.screen === 'edit') { if (e.key === ' ') { Editor.space = true; if (e.target.tagName !== 'BUTTON') e.preventDefault(); } Editor.key(e); }
+    else if (App.screen === 'select') {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); App.goCard(App.card - 1); } else if (e.key === 'ArrowRight') { e.preventDefault(); App.goCard(App.card + 1); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') App.playMain(App.card); else if (e.key === 'Escape') App.show('menu');
+    } else if ((App.screen === 'mine' || App.screen === 'online') && e.key === 'Escape') App.show('menu');
+    else if (App.screen === 'menu' && e.key === 'Enter' && e.target.tagName !== 'BUTTON') App.show('select');
+  });
+  addEventListener('keyup', e => {
+    if (e.key === ' ') Editor.space = false;
+    const dir = arrow(e.key), c = App.controls;
+    if (!dir || !App.held[dir]) return;
+    App.held[dir] = false;
+    if (dir === 'right') { if (App.screen === 'play') c.releaseRight(1 / 60); return; }
+    if (App.screen !== 'play' || c.dir !== dir) return;
+    const other = dir === 'up' ? 'down' : 'up';
+    if (App.held[other]) c.fallBack(other); else c.release(1 / 60);
+  });
+
+  click('btn-play', () => App.show('select')); click('btn-editor', () => App.show('mine')); click('btn-settings', () => App.openSettings());
+  for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => App.show(b.dataset.go);
+  if (!document.fullscreenEnabled) $('btn-full').hidden = true;
+  click('btn-full', () => { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); p?.catch?.(() => App.toast('Full screen is not available here.')); });
+  click('prev', () => App.goCard(App.card - 1)); click('next', () => App.goCard(App.card + 1));
+  let settle; $('cards').addEventListener('scroll', () => { clearTimeout(settle); settle = setTimeout(() => { const b = $('cards'), i = Math.round(b.scrollLeft / Math.max(1, b.clientWidth + 24)); if (App.screen === 'select' && i !== App.card) { App.card = clamp(i, 0, MAIN_LEVELS.length - 1); App.cardUi(); } }, 90); });
+  click('btn-online', () => App.show('online')); click('o-refresh', () => App.fetchOnline(true)); $('btn-online').hidden = !Online.possible;
+  click('btn-new', () => App.newLevel()); click('btn-import', () => App.importLevel());
+
+  click('e-back', () => { Editor.close(); App.show('mine'); }); click('e-name', () => App.levelSettings()); click('e-undo', () => Editor.undo()); click('e-redo', () => Editor.redo());
+  click('e-share', () => App.shareLevel(Editor.level())); click('e-test', () => App.testLevel()); click('e-in', () => Editor.zoom(1.3)); click('e-out', () => Editor.zoom(1 / 1.3));
+  for (const b of $('tools').children) b.onclick = () => Editor.setTool(b.dataset.tool);
+  for (const b of $('selbar').querySelectorAll('button')) b.onclick = () => Editor.selection(b.dataset.sel);
+  const pos = $('e-pos'); pos.oninput = () => { Editor.scrubbing = true; Editor.view.x = +pos.value - 2; Editor.clampView(); Editor.scrubbing = false; };
+  click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave());
+
+  addEventListener('resize', () => { App.R.resize(); Editor.dirty = true; if (App.screen === 'select') App.goCard(App.card, 'instant'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play') Sound.stop(0.05); } });
+  addEventListener('blur', () => { App.held.up = App.held.down = App.held.right = false; App.controls.release(0); App.controls.releaseRight(0); Swipe.clear(); Play.pause(); });
+  addEventListener('pagehide', () => { if (Editor.saveTimer) Editor.save(); });
+}
+
+function start(saved) {
+  Store.load(); Online.load(); App.R = new Renderer($('view')); App.applySettings(); wire(); App.findSaver();
+  Store.onChange = () => { if (App.screen === 'mine' && !App.dialogOpen()) App.drawList(); if (App.screen === 'select') App.drawCards(); };
+  App.show('menu');
+  if (saved?.screen === 'edit' && Store.levels[saved.id]) App.edit(saved.id); else if (saved?.screen === 'mine' || saved?.screen === 'select') App.show(saved.screen);
+  document.fonts?.ready.then(() => { Editor.dirty = true; });
+  requestAnimationFrame(loop);
+  Store.connect(id => id === Editor.id);
+}
+window.claude?.hot?.snapshot?.(() => ({ screen: App.screen === 'play' ? (Play.job.where === 'test' ? 'edit' : Play.job.where === 'mine' ? 'mine' : 'select') : App.screen, id: Editor.id }));
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);

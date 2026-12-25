@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flipdash</title>
+<meta name="claude:search" content="Flipdash is a side-scrolling rhythm platformer in the style of Geometry Dash. A smiling mint cube runs by itself past blocks, spikes and gravity orbs; you swipe up or press the up arrow to jump, use yellow and blue orbs to boost or flip gravity, and hold right on green orbs to dash. Portals switch between cube, ship, wave, swing, ball, spider and robot. It has placeholder main levels and a level editor with playtesting, undo and levels you can download as files and share, in bright sunset, sea and forest colours.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&family=Unbounded:wght@700;800&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.6v14.8c0 1 1.1 1.6 2 1.1l11.4-7.4c.8-.5.8-1.7 0-2.2L9 3.500c-.9-.5-2 .1-2 1.100z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></symbol>
+  <symbol id="i-build" viewBox="0 0 24 24"><path d="M4 20l1-5L16.500 3.500a2.100 2.100 0 013 0l1 1a2.100 2.100 0 010 3L9 19z M14 6l4 4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.500 5L8 12l6.500 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9.500 5L16 12l-6.500 7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.500 5L4 9.500 8.500 14M4.500 9.500H14a5 5 0 010 10H9"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15.500 5L20 9.500 15.500 14M19.500 9.500H10a5 5 0 000 10h5"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 24 24"><path d="M9 19.500L3.800 14.300a1.800 1.800 0 010-2.600l7.900-7.900a1.800 1.800 0 012.600 0l5.400 5.400a1.800 1.800 0 010 2.600l-7.700 7.700zM8 8l8 8M9 19.500h11"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9.500 5.500L12 3l2.500 2.500M9.500 18.500L12 21l2.500-2.500M5.500 9.500L3 12l2.500 2.500M18.500 9.500L21 12l-2.500 2.500"/></symbol>
+  <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19.500 12a7.500 7.500 0 11-2.500-5.600M17.500 2.500v4.300h-4.300"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.500" y="8.500" width="12" height="12" rx="2.500"/><path d="M15.500 5.500v-.2A1.800 1.800 0 0013.700 3.500H5.300a1.800 1.800 0 00-1.800 1.800v8.400a1.800 1.800 0 001.800 1.800h.2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.500h16M9 6.500V4h6v2.500M6 6.500l1 14h10l1-14M10 10.500v6M14 10.500v6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.500l5 5 5-5M4.500 20h15"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M12 16V5M7 9.500l5-5 5 5M4.500 20h15"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+</svg>
+
+<canvas id="view" tabindex="-1" aria-label="Game view"></canvas>
+
+<section id="menu" class="screen">
+  <div class="corner"><button id="btn-full" class="round" aria-label="Full screen"><svg><use href="#i-full"/></svg></button><claude-share></claude-share></div>
+  <h1>Flipdash</h1>
+  <nav>
+    <button id="btn-settings" class="tile"><svg><use href="#i-gear"/></svg><span>Settings</span></button>
+    <button id="btn-play" class="tile big"><svg><use href="#i-play"/></svg><span>Play</span></button>
+    <button id="btn-editor" class="tile"><svg><use href="#i-build"/></svg><span>Editor</span></button>
+  </nav>
+  <button id="btn-online" class="btn"><svg><use href="#i-globe"/></svg>Online levels</button>
+</section>
+
+<section id="select" class="screen" hidden>
+  <header><button class="round" data-go="menu" aria-label="Back to menu"><svg><use href="#i-back"/></svg></button><h2>Main levels</h2></header>
+  <div class="deck">
+    <button id="prev" class="round" aria-label="Previous level"><svg><use href="#i-back"/></svg></button>
+    <div id="cards" tabindex="-1"></div>
+    <button id="next" class="round" aria-label="Next level"><svg><use href="#i-next"/></svg></button>
+  </div>
+</section>
+
+<section id="online" class="screen" hidden>
+  <header><button class="round" data-go="menu" aria-label="Back to menu"><svg><use href="#i-back"/></svg></button><h2>Online levels</h2>
+    <button id="o-refresh" class="btn"><svg><use href="#i-turn"/></svg>Refresh</button></header>
+  <div id="o-list" class="list"></div>
+</section>
+
+<section id="mine" class="screen" hidden>
+  <header><button class="round" data-go="menu" aria-label="Back to menu"><svg><use href="#i-back"/></svg></button><h2>My levels</h2>
+    <button id="btn-import" class="btn"><svg><use href="#i-open"/></svg>Open level</button>
+    <button id="btn-new" class="btn main"><svg><use href="#i-plus"/></svg>New level</button></header>
+  <p id="saved"></p>
+  <div id="list" class="list"></div>
+</section>
+
+<section id="edit" class="screen" hidden>
+  <div id="topbar" class="bar">
+    <button id="e-back" class="tool" aria-label="Save and leave"><svg><use href="#i-back"/></svg></button>
+    <button id="e-name" class="name"><span></span><svg><use href="#i-gear"/></svg></button>
+    <button id="e-undo" class="tool" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+    <button id="e-redo" class="tool" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
+    <button id="e-share" class="tool" aria-label="Download level"><svg><use href="#i-down"/></svg></button>
+    <button id="e-test" class="btn main"><svg><use href="#i-play"/></svg>Test</button>
+  </div>
+  <label id="scrub"><span class="sr">Position in level</span><input id="e-pos" type="range" min="0" max="60" step="1" value="0"></label>
+  <div id="zoom"><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button></div>
+  <div id="botbar" class="bar">
+    <div id="tools" role="radiogroup" aria-label="Tool">
+      <button class="tool" data-tool="build" role="radio"><svg><use href="#i-build"/></svg><span>Build</span></button>
+      <button class="tool" data-tool="erase" role="radio"><svg><use href="#i-erase"/></svg><span>Erase</span></button>
+      <button class="tool" data-tool="select" role="radio"><svg><use href="#i-select"/></svg><span>Select</span></button>
+      <button class="tool" data-tool="move" role="radio"><svg><use href="#i-move"/></svg><span>Move</span></button>
+    </div>
+    <div id="palette"></div>
+    <div id="selbar" hidden>
+      <span id="selcount"></span>
+      <button class="tool" data-sel="copy"><svg><use href="#i-copy"/></svg><span>Duplicate</span></button>
+      <button class="tool" data-sel="turn"><svg><use href="#i-turn"/></svg><span>Rotate</span></button>
+      <button class="tool" data-sel="trash"><svg><use href="#i-trash"/></svg><span>Delete</span></button>
+    </div>
+  </div>
+</section>
+
+<section id="play" class="screen" hidden>
+  <button id="p-pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
+  <button id="p-stop" class="btn"><svg><use href="#i-stop"/></svg>Stop test</button>
+  <div id="meter"><i></i></div><output id="percent">0%</output>
+  <div id="flash"></div>
+</section>
+
+<dialog id="d-pause"><h2></h2><p class="stat"></p>
+  <button class="btn main" value="resume"><svg><use href="#i-play"/></svg>Resume</button>
+  <button class="btn" value="restart"><svg><use href="#i-turn"/></svg>Restart</button>
+  <button class="btn" value="settings"><svg><use href="#i-gear"/></svg>Settings</button>
+  <button class="btn" value="exit"><svg><use href="#i-back"/></svg>Leave level</button>
+</dialog>
+
+<dialog id="d-win"><h2>Level complete</h2><p class="stat"></p>
+  <button class="btn main" value="next"></button>
+  <button class="btn" value="again"><svg><use href="#i-turn"/></svg>Play again</button>
+  <button class="btn" value="exit"><svg><use href="#i-back"/></svg><span></span></button>
+</dialog>
+
+<dialog id="d-settings"><h2>Settings</h2>
+  <label>Music<input id="s-music" type="range" min="0" max="100"></label>
+  <label>Sound effects<input id="s-effects" type="range" min="0" max="100"></label>
+  <label>Swipe distance needed<input id="s-swipe" type="range" min="10" max="70"><small>On touch screens. Shorter reacts sooner, longer avoids accidents.</small></label>
+  <label>Jump while upside down<select id="s-flip"><option value="down">Down, away from the ceiling</option><option value="up">Up, same as on the ground</option><option value="both">Either way</option></select></label>
+  <button class="btn main" value="close">Done</button>
+</dialog>
+
+<dialog id="d-level"><h2>Level settings</h2>
+  <label>Name<input id="l-name" type="text" maxlength="40" autocomplete="off"></label>
+  <fieldset><legend>Colours</legend><div id="l-themes"></div></fieldset>
+  <label>Music<span class="row"><select id="l-song"></select><button id="l-listen" type="button" class="btn">Listen</button></span></label>
+  <button class="btn main" value="close">Done</button>
+  <button class="btn" value="share"><svg><use href="#i-down"/></svg>Download level</button>
+</dialog>
+
+<dialog id="d-code"><h2>Level code</h2>
+  <p>Files can’t be downloaded here. Share this code instead: it holds the whole level, and “Open level” accepts it.</p>
+  <textarea id="c-out" readonly rows="5"></textarea>
+  <button class="btn main" value="copy"><svg><use href="#i-copy"/></svg>Copy code</button>
+  <button class="btn" value="close">Close</button>
+</dialog>
+
+<dialog id="d-import"><h2>Open a level</h2>
+  <button class="btn main" value="file"><svg><use href="#i-open"/></svg>Choose level file</button>
+  <input id="c-file" type="file" hidden>
+  <label for="c-in">Or paste a level code</label>
+  <textarea id="c-in" rows="3" placeholder="FD1|..." aria-label="Level code"></textarea>
+  <p class="error" role="alert"></p>
+  <button class="btn" value="add">Add pasted code</button>
+  <button class="btn" value="close">Cancel</button>
+</dialog>
+
+<dialog id="d-post"><h2></h2>
+  <p class="stat"></p>
+  <label>Your nickname<input id="o-nick" type="text" maxlength="20" autocomplete="off"><small>Everyone can see it, so don’t use your real name.</small></label>
+  <p class="error" role="alert"></p>
+  <button class="btn main" value="post"></button>
+  <button class="btn" value="remove"><svg><use href="#i-trash"/></svg>Take it offline</button>
+  <button class="btn" value="close">Cancel</button>
+</dialog>
+
+<dialog id="d-delete"><h2>Delete this level?</h2><p></p>
+  <button class="btn danger" value="delete"><svg><use href="#i-trash"/></svg>Delete level</button>
+  <button class="btn" value="close">Keep it</button>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script src="js/levels.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/render.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/store.js"></script>
+<script src="js/config.js"></script>
+<script src="js/online.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

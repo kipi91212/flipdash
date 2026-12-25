@@ -1,0 +1,278 @@
+/* editor.js: the level editor. app.js calls open(), frame() and close(). */
+
+const Editor = {
+  MAX_Y: 60, MAX_X: 9999, MAX_OBJECTS: 20000,
+  id: null, meta: null,
+  cells: new Map(),            // "x,y" -> { t, x, y, r }: one object per square
+  undoList: [], redoList: [], tx: null,
+  tool: 'build', brush: 'block', turns: { slab: 0, spike: 0, mini: 0 },
+  view: { x: -2, y: 0, cell: 40 },
+  selected: new Set(), marquee: null, drag: null, hover: null,
+  pointers: new Map(), pinch: null, stroke: null,
+  trace: [],                   // the path of the last playtest
+  dirty: true, saveTimer: 0,
+
+  /* ---------- Opening, saving ---------- */
+  open(record, keepView) {
+    const level = decodeLevel(record.code);
+    this.id = record.id; this.record = record;
+    this.meta = { name: record.name, theme: level.theme, song: level.song };
+    this.cells = new Map(level.objects.map(o => [o.x + ',' + o.y, o]));
+    if (!keepView) {
+      this.undoList = []; this.redoList = []; this.trace = []; this.selected.clear();
+      this.view = { x: -2, y: 0, cell: innerWidth < 600 ? 34 : 44 };
+      this.setTool('build');
+    }
+    this.pointers.clear(); this.stroke = this.pinch = this.drag = this.marquee = this.hover = null;
+    this.refresh();
+  },
+  level() { return { ...this.meta, objects: [...this.cells.values()] }; },
+  save() {
+    clearTimeout(this.saveTimer); this.saveTimer = 0;
+    if (!this.id) return;
+    Object.assign(this.record, { name: this.meta.name, code: encodeLevel(this.level()) });
+    if (!Store.saveLevel(this.record)) App.toast('This level could not be saved in this browser. Download it to keep it.');
+  },
+  close() { if (this.saveTimer) this.save(); this.id = null; },
+  /* After any change: rebuild what is drawn and save shortly after. */
+  changed() { this.refresh(); clearTimeout(this.saveTimer); this.saveTimer = setTimeout(() => this.save(), 500); },
+  refresh() {
+    this.cols = Renderer.index([...this.cells.values()]);
+    this.far = 0; for (const o of this.cells.values()) if (o.t !== 'start') this.far = Math.max(this.far, o.x + 1);
+    this.endX = Math.max(this.far + 9, 24);
+    // the floor and ceiling each portal opens, up to the next portal
+    const portals = [...this.cells.values()].filter(o => TYPES[o.t].kind === 'portal').sort((a, b) => a.x - b.x);
+    this.rooms = portals.map((o, i) => ({ x0: o.x, x1: portals[i + 1]?.x ?? this.endX, color: MODES[TYPES[o.t].mode].color, ...roomFor(TYPES[o.t].mode, o.y) })).filter(o => o.ceil);
+    $('e-name').firstElementChild.textContent = this.meta.name;
+    $('e-undo').disabled = !this.undoList.length; $('e-redo').disabled = !this.redoList.length;
+    for (const k of this.selected) if (!this.cells.has(k)) this.selected.delete(k);
+    this.selUi(); this.scrubUi(); this.dirty = true;
+  },
+
+  /* ---------- Changes, with undo ---------- */
+  begin() { this.tx = new Map(); },
+  put(x, y, obj) {
+    if (x < 0 || y < 0 || x > this.MAX_X || y > this.MAX_Y) return false;
+    const key = x + ',' + y, was = this.cells.get(key) || null;
+    if (!obj && !was) return false;
+    if (obj && was && was.t === obj.t && was.r === obj.r) return false;
+    if (obj && !was && this.cells.size >= this.MAX_OBJECTS) { App.toast('This level is full.'); return false; }
+    if (!this.tx.has(key)) this.tx.set(key, was);
+    if (obj) this.cells.set(key, { ...obj, x, y }); else this.cells.delete(key);
+    return true;
+  },
+  commit() {
+    const tx = this.tx; this.tx = null;
+    if (!tx || !tx.size) return;
+    this.undoList.push([...tx].map(([k, before]) => [k, before, this.cells.get(k) || null]));
+    if (this.undoList.length > 200) this.undoList.shift();
+    this.redoList = [];
+    this.changed();
+  },
+  revert() { if (!this.tx) return; for (const [k, before] of this.tx) before ? this.cells.set(k, before) : this.cells.delete(k); this.tx = null; this.refresh(); },
+  undo() { const e = this.undoList.pop(); if (!e) return; for (const [k, before] of e) before ? this.cells.set(k, before) : this.cells.delete(k); this.redoList.push(e); this.selected.clear(); this.changed(); },
+  redo() { const e = this.redoList.pop(); if (!e) return; for (const [k, , after] of e) after ? this.cells.set(k, after) : this.cells.delete(k); this.undoList.push(e); this.selected.clear(); this.changed(); },
+
+  /* The object at a square. Portals can be hit anywhere along their height. */
+  hit(x, y) { return this.cells.get(x + ',' + y) || [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && TYPES[o.t].kind === 'portal'); },
+
+  paint(x, y) {
+    if (this.stroke.mode === 'erase') {
+      const o = this.hit(x, y); if (!o) return; y = o.y;
+      if (this.put(x, y, null)) this.refresh(); return; }
+    if (this.brush === 'start') for (const o of [...this.cells.values()]) if (o.t === 'start' && (o.x !== x || o.y !== y)) this.put(o.x, o.y, null);
+    if (this.put(x, y, { t: this.brush, r: this.turns[this.brush] || 0 })) { Sound.fx('place'); this.refresh(); }
+  },
+
+  /* ---------- Selection ---------- */
+  bounds() {
+    let a = Infinity, b = Infinity, c = -1, d = -1;
+    for (const k of this.selected) { const o = this.cells.get(k); a = Math.min(a, o.x); b = Math.min(b, o.y); c = Math.max(c, o.x); d = Math.max(d, o.y); }
+    return { x0: a, y0: b, x1: c, y1: d };
+  },
+  /* Lift the selected objects and put each down again where place(o, bounds) says. */
+  relocate(place, keepOriginals) {
+    if (!this.selected.size) return;
+    const list = [...this.selected].map(k => this.cells.get(k)), b = this.bounds();
+    let moved = list.map(o => ({ ...o, ...place(o, b) }));
+    if (keepOriginals) moved = moved.filter(o => o.t !== 'start');
+    if (moved.some(o => o.x < 0 || o.y < 0 || o.x > this.MAX_X || o.y > this.MAX_Y)) return App.toast('That would go outside the level.');
+    this.begin();
+    if (!keepOriginals) for (const o of list) this.put(o.x, o.y, null);
+    this.selected.clear();
+    for (const o of moved) { this.put(o.x, o.y, o); this.selected.add(o.x + ',' + o.y); }
+    this.commit(); this.refresh();
+  },
+  selection(action) {
+    if (action === 'copy') { const w = this.bounds(); this.relocate(o => ({ x: o.x + w.x1 - w.x0 + 1 }), true); }
+    if (action === 'turn') this.relocate((o, b) => ({ x: b.x0 + (o.y - b.y0), y: b.y0 + (b.x1 - o.x), r: TYPES[o.t].turns ? (o.r + 1) & 3 : 0 }));
+    if (action === 'trash') { this.begin(); for (const k of [...this.selected]) { const o = this.cells.get(k); this.put(o.x, o.y, null); } this.selected.clear(); this.commit(); }
+  },
+  nudge(dx, dy) { this.relocate(o => ({ x: o.x + dx, y: o.y + dy })); },
+  selUi() {
+    const on = this.tool === 'select', n = this.selected.size;
+    $('palette').hidden = on; $('selbar').hidden = !on;
+    $('selcount').textContent = n ? n + (n === 1 ? ' object' : ' objects') : 'Tap or drag a box to select';
+    for (const b of $('selbar').querySelectorAll('button')) b.hidden = !n;
+  },
+
+  /* ---------- Tools ---------- */
+  setTool(tool) {
+    this.tool = tool; if (tool !== 'select') this.selected.clear();
+    for (const b of $('tools').children) b.setAttribute('aria-checked', b.dataset.tool === tool);
+    this.selUi(); this.paletteUi(); this.dirty = true;
+  },
+  setBrush(t) { this.brush = t; this.setTool('build'); },
+  turnBrush() { if (this.tool === 'select') return this.selection('turn'); if (TYPES[this.brush].turns) { this.turns[this.brush] = (this.turns[this.brush] + 1) & 3; this.paletteUi(); this.dirty = true; } },
+  paletteUi() {
+    const box = $('palette');
+    if (!box.children.length) {
+      for (const [t, info] of Object.entries(TYPES)) {
+        const b = document.createElement('button'); b.className = 'brush'; b.dataset.brush = t; b.title = info.name; b.setAttribute('aria-label', info.name);
+        b.append(document.createElement('canvas')); b.onclick = () => this.setBrush(t); box.append(b);
+      }
+      const b = document.createElement('button'); b.className = 'brush turn'; b.id = 'e-turn'; b.setAttribute('aria-label', 'Rotate piece'); b.title = 'Rotate piece (R)';
+      b.innerHTML = '<svg><use href="#i-turn"/></svg>'; b.onclick = () => this.turnBrush(); box.prepend(b);
+    }
+    for (const b of box.querySelectorAll('[data-brush]')) { b.setAttribute('aria-pressed', this.tool === 'build' && b.dataset.brush === this.brush); App.R.icon(b.firstChild, b.dataset.brush, this.turns[b.dataset.brush] || 0); }
+    $('e-turn').disabled = !TYPES[this.brush].turns;
+  },
+
+  /* ---------- View ---------- */
+  aim() { App.R.look(this.view.x, this.view.y, this.view.cell, 0, this.base()); },
+  base() { return App.R.cssH - $('botbar').offsetHeight - Math.min(70, App.R.cssH * 0.1); },
+  at(e) { const R = App.R; this.aim(); return { x: (e.clientX * R.dpr - R.ox) / R.s, y: (R.oy - e.clientY * R.dpr) / R.s }; },
+  clampView() { const v = this.view; v.x = clamp(v.x, -4, Math.max(40, this.far + 60)); v.y = clamp(v.y, 0, this.MAX_Y); this.dirty = true; this.scrubUi(); },
+  pan(dx, dy) { this.view.x -= dx / this.view.cell; this.view.y += dy / this.view.cell; this.clampView(); },
+  zoom(factor, cx = App.R.cssW / 2, cy = App.R.cssH / 2) {
+    const p = this.at({ clientX: cx, clientY: cy }), v = this.view;
+    v.cell = clamp(v.cell * factor, 14, 96);
+    const q = this.at({ clientX: cx, clientY: cy });
+    v.x += p.x - q.x; v.y += p.y - q.y; this.clampView();
+  },
+  scrubUi() { const s = $('e-pos'); s.max = Math.max(40, this.far + 30); if (document.activeElement !== s || !this.scrubbing) s.value = this.view.x + 2; },
+
+  /* ---------- Pointer input ---------- */
+  down(e) {
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {   // a second finger: cancel what the first one started, then pinch and pan
+      this.revert(); this.stroke = this.marquee = this.drag = null; this.pinch = this.grip(); return;
+    }
+    if (this.pointers.size > 2) return;
+    const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y), target = this.hit(cx, cy), key = target ? target.x + ',' + target.y : '';
+    if (e.button === 1 || (e.button === 2 && this.tool !== 'build') || this.tool === 'move' || this.space) { this.stroke = { mode: 'pan', x: e.clientX, y: e.clientY }; return; }
+    if (this.tool === 'select') {
+      if (this.selected.has(key)) this.drag = { x: cx, y: cy, dx: 0, dy: 0 };
+      else this.marquee = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey };
+      return;
+    }
+    this.begin(); this.stroke = { mode: e.button === 2 || this.tool === 'erase' ? 'erase' : 'build', x: cx, y: cy };
+    this.paint(cx, cy);
+  },
+  move(e) {
+    const last = this.pointers.get(e.pointerId);
+    if (!last) { if (e.pointerType === 'mouse') { const p = this.at(e); this.hover = { x: Math.floor(p.x), y: Math.floor(p.y) }; this.dirty = true; } return; }
+    const dx = e.clientX - last.x, dy = e.clientY - last.y;
+    last.x = e.clientX; last.y = e.clientY;
+    if (this.pinch) {
+      const g = this.grip(); if (!g) return;
+      this.pan(g.x - this.pinch.x, g.y - this.pinch.y); if (this.pinch.d > 20) this.zoom(g.d / this.pinch.d, g.x, g.y); this.pinch = g; return;
+    }
+    const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y);
+    if (this.stroke?.mode === 'pan') return this.pan(dx, dy);
+    if (this.stroke) {
+      // fill in squares the pointer jumped over
+      const s = this.stroke, n = Math.max(Math.abs(cx - s.x), Math.abs(cy - s.y));
+      for (let i = 1; i <= n; i++) this.paint(Math.round(s.x + (cx - s.x) * i / n), Math.round(s.y + (cy - s.y) * i / n));
+      s.x = cx; s.y = cy; this.hover = null;
+    }
+    if (this.marquee) { this.marquee.x1 = p.x; this.marquee.y1 = p.y; this.dirty = true; }
+    if (this.drag) { this.drag.dx = cx - this.drag.x; this.drag.dy = cy - this.drag.y; this.dirty = true; }
+  },
+  up(e, cancelled) {
+    if (!this.pointers.delete(e.pointerId)) return;
+    if (this.pinch) { if (!this.pointers.size) this.pinch = null; else this.pinch = this.grip() || this.pinch; return; }
+    if (this.tx) cancelled ? this.revert() : this.commit();
+    if (this.marquee && !cancelled) {
+      const m = this.marquee, x0 = Math.floor(Math.min(m.x0, m.x1)), x1 = Math.floor(Math.max(m.x0, m.x1)), y0 = Math.floor(Math.min(m.y0, m.y1)), y1 = Math.floor(Math.max(m.y0, m.y1));
+      if (!m.add) this.selected.clear();
+      for (const [k, o] of this.cells) { const tall = TYPES[o.t].kind === 'portal' ? 1 : 0; if (o.x >= x0 && o.x <= x1 && o.y + tall >= y0 && o.y - tall <= y1) this.selected.add(k); }
+      this.selUi();
+    }
+    if (this.drag && !cancelled && (this.drag.dx || this.drag.dy)) { const { dx, dy } = this.drag; this.nudge(dx, dy); }
+    this.stroke = this.marquee = this.drag = null; this.dirty = true;
+  },
+  grip() { const [a, b] = [...this.pointers.values()]; return b && { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; },
+  wheel(e) {
+    e.preventDefault();
+    const k = e.deltaMode === 1 ? 30 : 1;
+    if (e.ctrlKey || e.metaKey) return this.zoom(Math.exp(-e.deltaY * k * 0.0022), e.clientX, e.clientY);
+    // a plain wheel travels along the level; Shift goes up and down; a trackpad does both
+    if (e.shiftKey) this.pan(0, -(e.deltaY || e.deltaX) * k); else if (e.deltaX) this.pan(-e.deltaX * k, -e.deltaY * k); else this.pan(-e.deltaY * k, 0);
+  },
+  key(e) {
+    const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1] }[k];
+    if (cmd && k === 'z') e.shiftKey ? this.redo() : this.undo();
+    else if (cmd && k === 'y') this.redo();
+    else if (cmd && k === 'd') { if (this.selected.size) this.selection('copy'); }
+    else if (cmd && k === 'a') { this.setTool('select'); this.selected = new Set(this.cells.keys()); this.selUi(); this.dirty = true; }
+    else if (cmd) return;
+    else if (arrows) { if (e.target === $('e-pos')) return; if (this.selected.size) this.nudge(...arrows); else { this.view.x += arrows[0] * 2; this.view.y += arrows[1] * 2; this.clampView(); } }
+    else if (k === 'delete' || k === 'backspace') { if (this.selected.size) this.selection('trash'); }
+    else if (k === 'r') this.turnBrush();
+    else if ({ b: 1, e: 1, s: 1, m: 1 }[k]) this.setTool({ b: 'build', e: 'erase', s: 'select', m: 'move' }[k]);
+    else if (k === '+' || k === '=') this.zoom(1.25); else if (k === '-') this.zoom(0.8);
+    else if (k === 'escape') { this.selected.clear(); this.selUi(); this.dirty = true; }
+    else if (k >= '1' && k <= '9' && k.length === 1) this.setBrush(Object.keys(TYPES)[k - 1]);
+    else if (k === 'enter' && e.target.tagName !== 'BUTTON') App.testLevel();
+    else return;
+    e.preventDefault();
+  },
+
+  /* ---------- Drawing: only when something changed ---------- */
+  frame() {
+    if (!this.dirty) return;
+    this.dirty = false;
+    const R = App.R, g = R.ctx;
+    R.setTheme(this.meta.theme); this.aim();
+    R.background(0, 0);
+    g.fillStyle = rgba(INK, 0.3); g.fillRect(0, 0, R.w, R.h);
+    R.ground();
+    // grid
+    const s = R.s, x0 = Math.max(0, Math.floor(R.x0)), x1 = Math.ceil(R.x1), yTop = Math.min(this.MAX_Y + 1, Math.ceil(R.oy / s)), top = R.sy(yTop), bottom = R.sy(0);
+    for (let x = x0; x <= x1; x++) { g.fillStyle = `rgba(255,255,255,${x % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x), top, 1, bottom - top); }
+    for (let y = 0; y <= yTop; y++) { g.fillStyle = `rgba(255,255,255,${y % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x0), R.sy(y), R.w, 1); }
+    for (const o of this.rooms) {
+      const a = R.sx(o.x0 + 0.5), w = R.sx(o.x1 + 0.5) - a, t = 3 * R.dpr;
+      g.fillStyle = rgba(INK, 0.45); g.fillRect(a, 0, w, Math.max(0, R.sy(o.ceil))); if (o.floor) g.fillRect(a, R.sy(o.floor), w, R.sy(0) - R.sy(o.floor));
+      g.fillStyle = o.color; g.fillRect(a, R.sy(o.ceil) - t, w, t); if (o.floor) g.fillRect(a, R.sy(o.floor), w, t);
+    }
+    // gate, where the cube starts, and the path of the last test
+    R.gate(this.endX, 0, 0);
+    g.globalAlpha = 0.75; R.cube(0, 0, 0); g.globalAlpha = 1;
+    if (this.trace.length > 1) {
+      g.lineJoin = 'round'; g.beginPath(); for (const p of this.trace) g.lineTo(R.sx(p[0] + 0.5), R.sy(p[1] + 0.5));
+      g.strokeStyle = INK; g.lineWidth = s * 0.15; g.stroke(); g.strokeStyle = '#2be8bb'; g.lineWidth = s * 0.08; g.stroke();
+      const e = this.trace.at(-1); g.strokeStyle = '#fff'; g.lineWidth = 1.5 * R.dpr; g.strokeRect(R.sx(e[0]), R.sy(e[1] + 1), s, s);
+    }
+    const moving = this.drag && (this.drag.dx || this.drag.dy);
+    R.objects(this.cols, { markers: true, hide: moving ? this.selected : null });
+    // selection
+    if (this.selected.size) {
+      g.lineWidth = 2 * R.dpr;
+      for (const k of this.selected) {
+        const o = this.cells.get(k), x = o.x + (moving ? this.drag.dx : 0), y = o.y + (moving ? this.drag.dy : 0);
+        if (moving) R.stamp(o.t, o.r, 255, x, y);
+        g.fillStyle = 'rgba(43,232,187,.3)'; g.fillRect(R.sx(x), R.sy(y + 1), s, s); g.strokeStyle = '#fff'; g.strokeRect(R.sx(x), R.sy(y + 1), s, s);
+      }
+    }
+    if (this.marquee) { const m = this.marquee, a = R.sx(Math.min(m.x0, m.x1)), b = R.sy(Math.max(m.y0, m.y1)), w = Math.abs(m.x1 - m.x0) * s, h = Math.abs(m.y1 - m.y0) * s; g.fillStyle = 'rgba(43,232,187,.25)'; g.fillRect(a, b, w, h); g.strokeStyle = '#fff'; g.lineWidth = 2 * R.dpr; g.strokeRect(a, b, w, h); }
+    // what a click would place
+    const hv = this.hover;
+    if (hv && !this.stroke && hv.x >= 0 && hv.y >= 0 && hv.y <= this.MAX_Y && (this.tool === 'build' || this.tool === 'erase')) {
+      if (this.tool === 'build') { g.globalAlpha = 0.6; R.stamp(this.brush, this.turns[this.brush] || 0, 255, hv.x, hv.y); g.globalAlpha = 1; }
+      g.strokeStyle = this.tool === 'erase' ? '#ff1f5a' : '#fff'; g.lineWidth = 2 * R.dpr; g.strokeRect(R.sx(hv.x), R.sy(hv.y + 1), s, s);
+    }
+    if (!this.cells.size) R.worldText('Tap a square to place a piece', Math.min((R.x0 + R.x1) / 2, 60), 3, Math.min(0.55, (R.x1 - R.x0) / 26));
+  }
+};
