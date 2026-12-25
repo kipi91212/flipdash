@@ -292,7 +292,7 @@ const Play = {
     c.reset(); if (!first && (App.held.up || App.held.down)) c.fallBack(App.held.up ? 'up' : 'down');
     if (!first && App.held.right) c.press('right');
     this.run = new Run(level, { start, flipJump: Store.settings.ceilingJump, on: (e, ...a) => this.event(e, ...a) });
-    this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null; this.waves = [];
+    this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null; this.waves = []; this.glide = 0; this.spark = 0;
     this.saved = false; $('flash').style.opacity = 0;
     Sound.start(level.song, this.run.startX / PHYS.speed);
   },
@@ -319,12 +319,16 @@ const Play = {
       this.trailOn = true; this.trailColor = color; this.squash = -0.2;
       this.ring(a.x + 0.5, y, 1.6, color); this.spray(12, a.x + 0.5, y, color, 5, a.r ? -4 : 4); Sound.fx(a.t === 'pad-yellow' ? 'yellow' : 'blue');
     }
-    // pulses close together keep their lines but share one glow, so that a level cannot strobe
-    if (e === 'pulse' && this.waves.length < 6) this.waves.push({ r: a.r, t: 0, wash: !this.waves.some(w => w.wash && w.t < 0.34) });
+    // triggers close together keep their moving edges but share one flash of light, so that a level cannot strobe
+    if (e === 'pulse' && this.waves.length < 6) this.waves.push({ kind: a.t, r: a.r, t: 0, wash: !this.waves.some(w => w.wash && w.t < 0.34) });
     if (e === 'orb') {
       const color = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[a.t];
       this.jumps++; this.used.add(a.x + ',' + a.y); this.trailOn = true; this.trailColor = color; this.squash = -0.18;
       this.ring(a.x + 0.5, a.y + 0.5, 1.9, color); this.ring(a.x + 0.5, a.y + 0.5, 1.2, '#ffffff', 0.3); this.spray(12, a.x + 0.5, a.y + 0.5, color, 6); Sound.fx(a.t);
+      if (a.t === 'dash') {   // a burst thrown backwards as the dash begins
+        this.ring(a.x + 0.5, a.y + 0.5, 3, color, 0.5);
+        for (let i = 0; i < 14; i++) this.parts.push({ x: cx, y: cy, vx: -5 - Math.random() * 12, vy: (Math.random() - 0.5) * 9, size: 0.12 + Math.random() * 0.16, life: 0.3 + Math.random() * 0.3, max: 0.6, spin: 10, color: i % 3 ? color : '#ffffff', fall: 0 });
+      }
     }
     if (e === 'die') {
       this.shake = 1; this.after = 0; this.spray(26, cx, cy, '#2be8bb', 9, 3); this.spray(12, cx, cy, '#ffffff', 7, 3); this.ring(cx, cy, 3.4, '#ffffff', 0.5); this.ring(cx, cy, 2.2, t.hot, 0.4);
@@ -351,6 +355,10 @@ const Play = {
       if (run.state !== 'run') this.path.push([run.x, run.y]);
       const M = MODES[run.mode];
       if (run.dash) { this.trailOn = true; this.trailColor = '#3dff7a'; } else if (run.mode === 'wave' || run.mode === 'ship') { this.trailOn = true; this.trailColor = M.color; }
+      this.glide = clamp(this.glide + (run.dash ? dt * 9 : -dt * 6), 0, 1);
+      for (this.spark += run.dash ? dt : 0; this.spark > 0.018; this.spark -= 0.018) if (this.parts.length < 240) this.parts.push({ x: run.x + 0.2, y: run.y + 0.1 + Math.random() * 0.8, vx: -Math.random() * 5, vy: (Math.random() - 0.5) * 3.5, size: 0.07 + Math.random() * 0.13, life: 0.25 + Math.random() * 0.3, max: 0.5, spin: 9, color: Math.random() < 0.3 ? '#ffffff' : '#3dff7a', fall: 0 });
+      if (this.dashing && !run.dash && run.state === 'run') { this.ring(run.x + 0.5, run.y + 0.5, 1.5, '#3dff7a', 0.3); this.spray(8, run.x + 0.5, run.y + 0.5, '#a8ffc4', 4); }
+      this.dashing = run.dash;
       this.roomOpen = clamp(this.roomOpen + (run.ceil < Infinity ? dt : -dt) * 4, 0, 1);
       if (this.trailOn) this.ribbon.push({ x: run.x + 0.5, y: run.y + 0.5, life: 1, color: this.trailColor });
       else if (this.ribbon.length) this.ribbon.at(-1).gap = true;
@@ -384,11 +392,12 @@ const Play = {
     R.look(f.x, f.y, f.cell, f.left + (Math.random() - 0.5) * sh, f.base + (Math.random() - 0.5) * sh);
     R.background(run.time, pulse); R.ground();
     if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2);
-    for (const w of this.waves) R.wipe(w.r, w.t, w.wash);
+    for (const w of this.waves) R.wave(w, x + 0.5, y + 0.5);
     R.worldText('Attempt ' + this.attempt, run.startX + 5.5, 4.6, 0.75);
     R.gate(run.endX, run.time, pulse);
     R.trail(this.ribbon);
     R.objects(this.cols, { used: this.used, pulse, time: run.time, enter: true });
+    if (run.state !== 'dead' && this.glide > 0) R.comet(x, y, this.glide, run.time);
     if (run.state !== 'dead') R.cube(x, y, ang, this.squash, run.state === 'won' ? Math.max(0, 1 - this.after * 1.6) : 1, run.mode, run.grav < 0 && !['cube', 'ball', 'wave'].includes(run.mode));
     R.particles(this.parts);
     if (run.state === 'won') $('flash').style.opacity = calm ? 0 : clamp(this.after * 1.4 - 0.4, 0, 0.85);
@@ -518,6 +527,8 @@ function wire() {
   click('e-share', () => App.shareLevel(Editor.level())); click('e-test', () => App.testLevel()); click('e-in', () => Editor.zoom(1.3)); click('e-out', () => Editor.zoom(1 / 1.3));
   for (const b of $('tools').children) b.onclick = () => Editor.setTool(b.dataset.tool);
   for (const b of $('selbar').querySelectorAll('button')) b.onclick = () => Editor.selection(b.dataset.sel);
+  const tweaks = { left: () => Editor.spin(-1), right: () => Editor.spin(1), trash: () => Editor.selection('trash'), w: () => Editor.step(0, 1), a: () => Editor.step(-1, 0), s: () => Editor.step(0, -1), d: () => Editor.step(1, 0) };
+  for (const b of $('tweak').children) b.onclick = tweaks[b.dataset.do];
   const pos = $('e-pos'); pos.oninput = () => { Editor.scrubbing = true; Editor.view.x = +pos.value - 2; Editor.clampView(); Editor.scrubbing = false; };
   click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave());
 

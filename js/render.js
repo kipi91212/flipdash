@@ -215,6 +215,7 @@ class Renderer {
       for (const [col, wd] of [[INK, 0.17], ['#fff', 0.085]]) { g.strokeStyle = col; g.lineWidth = s * wd; g.beginPath(); g.moveTo(q + s * 0.56, q - s * 0.15); g.lineTo(q + s * 0.7, q); g.lineTo(q + s * 0.56, q + s * 0.15); g.stroke(); }
     } else if (t === 'pit' || t === 'pit-end') {
       this.paintPit(g, s, m === 255 ? 0 : m, th);
+      if (r === 2) { g.translate(s, s); g.rotate(Math.PI); }   // the flag stays upright
       if (m === 255) this.paintTag(g, s, t === 'pit' ? 1 : -1);
     } else if (t === 'pad-yellow' || t === 'pad-blue') {
       const [hi, mid, lo] = t === 'pad-yellow' ? ['#fffbe0', '#ffd91a', '#ff9d00'] : ['#e4fdff', '#27c4ff', '#0757f0'];
@@ -254,6 +255,16 @@ class Renderer {
       g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s * 0.1;
       g.beginPath(); g.moveTo(s * 0.28, s * 0.26); g.lineTo(s * 0.28, s * 0.74); g.stroke();
       g.lineWidth = s * 0.08; g.beginPath(); g.moveTo(s * 0.45, s * 0.5); g.lineTo(s * 0.76, s * 0.5); g.moveTo(s * 0.62, s * 0.35); g.lineTo(s * 0.77, s * 0.5); g.lineTo(s * 0.62, s * 0.65); g.stroke();
+    } else if (t === 'circle' || t === 'diagonal') {
+      const f = g.createLinearGradient(0, 0, s, s); f.addColorStop(0, t === 'circle' ? '#ffb13d' : '#35d6ff'); f.addColorStop(1, t === 'circle' ? '#ff3d7f' : '#5a45ff');
+      g.fillStyle = INK; g.beginPath(); g.roundRect(s * 0.03, s * 0.03, s * 0.94, s * 0.94, s * 0.22); g.fill();
+      g.fillStyle = f; g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.fill();
+      g.translate(s / 2, s / 2); g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s * 0.075;
+      const arrow = (a, b) => { const d = Math.sign(b - a) * 0.11; g.beginPath(); g.moveTo(a * s, 0); g.lineTo(b * s, 0); g.moveTo((b - d) * s, -s * 0.1); g.lineTo(b * s, 0); g.lineTo((b - d) * s, s * 0.1); g.stroke(); };
+      if (t === 'circle') {   // four arrows leaving a small ring, or closing in on a dot
+        const inward = r === 2; g.beginPath(); g.arc(0, 0, s * (inward ? 0.05 : 0.09), 0, 7); g.stroke();
+        for (let i = 0; i < 4; i++) { g.save(); g.rotate(i * Math.PI / 2 + Math.PI / 4); inward ? arrow(0.4, 0.17) : arrow(0.19, 0.4); g.restore(); }
+      } else { g.rotate(Math.PI / 4); g.lineWidth = s * 0.1; g.beginPath(); g.moveTo(-s * 0.2, -s * 0.25); g.lineTo(-s * 0.2, s * 0.25); g.stroke(); g.lineWidth = s * 0.08; arrow(-0.03, 0.34); }
     } else if (t === 'start') {
       g.strokeStyle = '#fff'; g.lineWidth = lw; g.setLineDash([s * 0.16, s * 0.1]); g.fillStyle = rgba('#3df5c4', 0.45);
       g.beginPath(); g.roundRect(lw, lw, s - lw * 2, s - lw * 2, s * 0.18); g.fill(); g.stroke();
@@ -292,18 +303,52 @@ class Renderer {
       }
     }
   }
-  /* A pulse: a bright line crosses the screen and what it has passed lights up, then fades.
-   * r: 0 from the left, 1 from the top, 2 from the right, 3 from the bottom. t: seconds since it began. */
-  wipe(r, t, wash) {
-    const { ctx, w, h, theme: th } = this, L = r & 1 ? h : w, T = r & 1 ? w : h, p = clamp(t / 0.45, 0, 1), at = (1 - (1 - p) ** 1.6) * L, fade = 1 - clamp((t - 0.35) / 0.55, 0, 1);
-    ctx.save(); ctx.translate(w / 2, h / 2); ctx.rotate(r * Math.PI / 2); ctx.translate(-L / 2, -T / 2);
-    if (wash && calmMotion.matches) { ctx.fillStyle = rgba(th.sun, 0.18 * fade); ctx.fillRect(0, 0, L, T); }
-    if (!calmMotion.matches) {
-      if (wash) { ctx.fillStyle = rgba(th.sun, 0.34 * fade); ctx.fillRect(0, 0, at, T); }
-      if (p < 1) {
-        const tail = ctx.createLinearGradient(at - L * 0.22, 0, at, 0); tail.addColorStop(0, rgba(th.hot, 0)); tail.addColorStop(1, rgba(th.hot, 0.6));
-        ctx.fillStyle = tail; ctx.fillRect(at - L * 0.22, 0, L * 0.22, T); ctx.fillStyle = '#fff'; ctx.fillRect(at - this.s * 0.09, 0, this.s * 0.18, T);
+  /* The effects of triggers. Each has a bright edge that travels, and what it has passed lights up, then fades.
+   * w: { kind, r, t: seconds since it began, wash: whether it lights things up }. (cx, cy): the cube, in the world. */
+  wave(w, cx, cy) {
+    const { ctx, w: W, h: H, theme: th } = this, calm = calmMotion.matches, fade = 1 - clamp((w.t - 0.4) / 0.5, 0, 1);
+    if (calm) { if (w.wash) { ctx.fillStyle = rgba(th.sun, 0.18 * fade); ctx.fillRect(0, 0, W, H); } return; }
+    const p = clamp(w.t / (w.kind === 'pulse' ? 0.45 : 0.62), 0, 1);
+    ctx.save();
+    if (w.kind === 'circle') {
+      const X = this.sx(cx), Y = this.sy(cy), far = Math.hypot(Math.max(X, W - X), Math.max(Y, H - Y)), band = far * 0.2, inward = w.r === 2;
+      const R = inward ? (1 - p) ** 1.4 * (far + band) : (1 - (1 - p) ** 1.6) * (far + band), a = inward ? 1 : fade;
+      if (w.wash) {   // outwards lights the inside of the ring, inwards lights the outside
+        ctx.fillStyle = rgba(th.sun, 0.32 * fade); ctx.beginPath(); if (inward) ctx.rect(0, 0, W, H); ctx.arc(X, Y, R, 0, Math.PI * 2, inward); ctx.fill();
       }
+      if (p < 1 && R > 1) this.glow(ctx.createRadialGradient(X, Y, Math.max(0, R - band), X, Y, R + band * 0.5), a, () => ctx.fillRect(0, 0, W, H), Math.max(0, band - R) / (band * 1.5));
+    } else {
+      // turn the canvas so that the effect always travels to the right, over a length L and a breadth T
+      const slant = w.kind === 'diagonal', L = slant ? (W + H) * Math.SQRT1_2 : w.r & 1 ? H : W, T = slant ? L : w.r & 1 ? W : H;
+      ctx.translate(W / 2, H / 2); ctx.rotate((w.r + (slant ? 0.5 : 0)) * Math.PI / 2); ctx.translate(-L / 2, -T / 2);
+      const band = L * (slant ? 0.17 : 0.22), at = (1 - (1 - p) ** 1.6) * (L + (slant ? band : 0));
+      if (w.wash) { ctx.fillStyle = rgba(th.sun, 0.32 * fade); ctx.fillRect(0, 0, Math.min(at, L), T); }
+      if (p < 1 && slant) this.glow(ctx.createLinearGradient(at - band, 0, at + band * 0.5, 0), 1, () => ctx.fillRect(at - band, 0, band * 1.5, T));
+      else if (p < 1) {
+        const tail = ctx.createLinearGradient(at - band, 0, at, 0); tail.addColorStop(0, rgba(th.hot, 0)); tail.addColorStop(1, rgba(th.hot, 0.6));
+        ctx.fillStyle = tail; ctx.fillRect(at - band, 0, band, T); ctx.fillStyle = '#fff'; ctx.fillRect(at - this.s * 0.09, 0, this.s * 0.18, T);
+      }
+    }
+    ctx.restore();
+  }
+  /* A soft band of light: colour, white in the middle, colour again. `cut`: how much of its start is missing. */
+  glow(f, a, fill, cut = 0) {
+    const { ctx, theme: th } = this, stop = (q, c, k) => { q = (q - cut) / (1 - cut); if (q >= 0) f.addColorStop(q, rgba(c, k * a)); };
+    stop(0, th.hot, 0); stop(0.35, th.hot, 0.45); stop(0.56, th.sun, 0.85); stop(0.66, '#ffffff', 1); stop(0.76, th.sun, 0.8); stop(1, th.hot, 0);
+    ctx.fillStyle = f; fill();
+  }
+  /* Around the cube during a dash: a comet of green light with streaks of wind. k: 0 to 1, how strong. */
+  comet(x, y, k, time) {
+    const { ctx, s } = this, calm = calmMotion.matches, flick = calm ? 0 : Math.sin(time * 47) * 0.12 + Math.sin(time * 31) * 0.1;
+    ctx.save(); ctx.translate(this.sx(x + 0.5), this.sy(y + 0.5)); ctx.scale(s, s);
+    if (!calm) for (let i = 0; i < 7; i++) {
+      const p = (time * (2.1 + i % 3 * 0.4) + i * 0.37) % 1, Y = (i - 3) * 0.42 + Math.sin(i * 5) * 0.1, len = 0.9 + i % 3 * 0.4;
+      ctx.globalAlpha = k * Math.sin(p * Math.PI) * 0.75; ctx.fillStyle = i % 2 ? '#ffffff' : '#a8ffc4'; ctx.fillRect(2.4 - p * 6 - len, Y, len, 0.045);
+    }
+    for (const [size, len, c, a] of [[1, 3.7, '#12d45c', 0.42], [0.8, 2.9, '#3dff7a', 0.6], [0.6, 2, '#e6ffee', 0.85]]) {
+      const n = 0.62 + size * 0.5, h = 0.32 + size * 0.5, l = -(len + flick * len) * (0.3 + 0.7 * k), f = ctx.createLinearGradient(l, 0, n, 0);
+      f.addColorStop(0, rgba(c, 0)); f.addColorStop(0.65, rgba(c, a)); f.addColorStop(1, rgba(c, a)); ctx.globalAlpha = k; ctx.fillStyle = f;
+      ctx.beginPath(); ctx.moveTo(n, 0); ctx.bezierCurveTo(n, -h * 0.7, 0.45, -h, -0.1, -h); ctx.quadraticCurveTo(l * 0.45, -h * 0.75, l, flick * 0.8); ctx.quadraticCurveTo(l * 0.45, h * 0.75, -0.1, h); ctx.bezierCurveTo(0.45, h, n, h * 0.7, n, 0); ctx.fill();
     }
     ctx.restore();
   }
@@ -398,6 +443,10 @@ class Renderer {
         if (TYPES[o.t].kind === 'pad' && !calmMotion.matches) {   // sparks rising from it
           ctx.fillStyle = o.t === 'pad-yellow' ? '#ffe75e' : '#7fe0ff';
           for (let i = 0; i < 3; i++) { const p = (time * 1.3 + i / 3 + o.x * 0.17) % 1, d = s * 0.1 * (1 - p), up = (0.3 - p * 0.75) * (o.r ? -1 : 1); ctx.globalAlpha = 1 - p; ctx.fillRect(X + (i - 1) * s * 0.24 - d / 2, Y + up * s - d / 2, d, d); }
+        }
+        if (o.t === 'dash' && !spent && !calmMotion.matches) {   // wind rushing through it
+          ctx.fillStyle = '#a8ffc4';
+          for (let i = 0; i < 4; i++) { const p = (time * 1.5 + i * 0.29 + o.x * 0.17) % 1, len = s * (0.3 + i % 2 * 0.2); ctx.globalAlpha = Math.sin(p * Math.PI) * 0.9; ctx.fillRect(X + (p * 2.2 - 1.2) * s - len / 2, Y + (i - 1.5) * s * 0.27, len, Math.max(1.5, s * 0.05)); }
         }
         if (orb && !spent && !calmMotion.matches) {
           const p = (time * 0.9 + o.x * 0.13) % 1;

@@ -99,6 +99,11 @@ input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; backgroun
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 24px; margin-top: -8px; border-radius: 9px; background: var(--sun); border: 3px solid var(--ink); }
 input[type=range]::-moz-range-thumb { width: 26px; height: 20px; border-radius: 9px; background: var(--sun); border: 3px solid var(--ink); }
 #zoom { flex: 1; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; padding: 12px var(--r) 0 0; }
+/* Touch screens: adjust the piece just placed. With a mouse the keys do this. */
+#zoom { position: relative; }
+#tweak { position: absolute; left: var(--l); top: 12px; right: calc(var(--r) + 56px); display: flex; flex-wrap: wrap; gap: 6px; }
+#tweak .mirror svg { transform: scaleX(-1); } #tweak .up svg { transform: rotate(-90deg); } #tweak .down svg { transform: rotate(90deg); }
+@media not all and (any-pointer: coarse) { #tweak { display: none; } }
 #botbar { flex-wrap: wrap; gap: 6px 14px; padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
 #tools, #selbar { display: flex; gap: 4px; align-items: center; }
 #palette { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 5px; scrollbar-width: none; padding: 2px; }
@@ -143,7 +148,7 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
 
 @media (max-width: 560px) {
   #topbar { gap: 0; } #e-share, .name svg { display: none; }
-  #palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; flex-basis: 100%; } .brush { width: auto; height: 46px; padding: 2px; border-radius: 11px; }
+  #palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; flex-basis: 100%; } .brush { width: auto; height: 40px; padding: 1px 3px; border-radius: 11px; }
   #cards .acts .btn { flex: 1 1 130px; }
   #mine header { flex-wrap: wrap; } #mine header h2 { flex: 1 1 calc(100% - 60px); } #mine header .btn { flex: 1 1 140px; }
   #cards .card { align-self: center; } .deck { gap: 6px; } .deck > .round { width: 40px; }

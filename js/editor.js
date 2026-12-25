@@ -84,6 +84,7 @@ const Editor = {
       const o = this.hit(x, y); if (o && this.remove(o)) this.refresh(); return;
     }
     const pit = TYPES[this.brush].kind === 'pit';
+    if (x >= 0 && y >= 0 && x <= this.MAX_X && y <= this.MAX_Y && !(pit && this.stroke.done)) this.stroke.last = placeOf({ t: this.brush, x, y });
     if (pit && this.stroke.done) return;   // one marker for each click, however far the pointer moves
     if (this.brush === 'start') for (const o of [...this.cells.values()]) if (o.t === 'start' && (o.x !== x || o.y !== y)) this.remove(o);
     if (this.put(x, y, { t: this.brush, r: this.turns[this.brush] || 0 })) { this.stroke.done = pit; Sound.fx('place'); this.refresh(); }
@@ -97,6 +98,7 @@ const Editor = {
   },
   /* Lift the selected objects and put each down again where place(o, bounds) says. */
   relocate(place, keepOriginals) {
+    if (this.tx) return;   // the pointer is still drawing
     if (!this.selected.size) return;
     const list = [...this.selected].map(k => this.cells.get(k)), b = this.bounds();
     let moved = list.map(o => ({ ...o, ...place(o, b) }));
@@ -110,8 +112,40 @@ const Editor = {
   },
   selection(action) {
     if (action === 'copy') { const w = this.bounds(); this.relocate(o => ({ x: o.x + w.x1 - w.x0 + 1 }), true); }
-    if (action === 'turn') this.relocate((o, b) => ({ x: b.x0 + (o.y - b.y0), y: b.y0 + (b.x1 - o.x), r: this.turned(o.t, o.r) }));
+    if (action === 'turn') this.spin(1);
     if (action === 'trash') { this.begin(); for (const k of [...this.selected]) { this.remove(this.cells.get(k)); } this.selected.clear(); this.commit(); }
+  },
+  /* Rotate what is selected, or else the piece about to be placed. dir: 1 right (clockwise), -1 left. */
+  spin(dir) {
+    const list = [...this.selected].map(k => this.cells.get(k));
+    if (!list.length) {
+      const t = this.brush === 'pit-end' ? 'pit' : this.brush;
+      if (this.tool === 'build') { this.turns[t] = this.turned(t, this.turns[t] || 0, dir); this.paletteUi(); this.dirty = true; }
+      return;
+    }
+    this.hover = null;
+    if (list.length > 1) return this.relocate((o, b) => ({ x: b.x0 + (dir > 0 ? o.y - b.y0 : b.y1 - o.y), y: b.y0 + (dir > 0 ? b.x1 - o.x : o.x - b.x0), r: this.turned(o.t, o.r, dir) }));
+    // a row of ground spikes takes its direction from its start, so rotating the end rotates that
+    let o = list[0];
+    if (o.t === 'pit-end') o = this.cells.get(pitSpans([...this.cells.values()]).find(p => p.keys.includes(placeOf(o))).keys.find(k => this.cells.get(k).t === 'pit'));
+    if (!o || !TYPES[o.t].turns || this.tx) return;
+    const r = this.turned(o.t, o.r, dir);
+    this.begin(); this.put(o.x, o.y, { ...o, r }); this.commit();
+    if (this.tool === 'build') { this.turns[o.t] = r; this.paletteUi(); }   // the next one matches
+  },
+  /* Move what is selected one square, hopping over any squares that are already taken. */
+  step(dx, dy) {
+    const list = [...this.selected].map(k => this.cells.get(k));
+    if (!list.length) return;
+    const inside = n => list.every(o => { const x = o.x + dx * n, y = o.y + dy * n; return x >= 0 && y >= 0 && x <= this.MAX_X && y <= this.MAX_Y; });
+    const free = n => list.every(o => { const k = placeOf({ t: o.t, x: o.x + dx * n, y: o.y + dy * n }); return !this.cells.has(k) || this.selected.has(k); });
+    let n = 1; while (inside(n) && !free(n)) n++;
+    this.hover = null;
+    if (!inside(n)) return n > 1 ? App.toast('There is no free square that way.') : undefined;
+    this.nudge(dx * n, dy * n);
+    // keep it in view
+    const b = this.bounds(), v = this.view, across = App.R.cssW / v.cell, up = (this.base() - $('zoom').offsetTop) / v.cell;
+    v.x = Math.min(Math.max(v.x, b.x1 + 2 - across), b.x0 - 1); v.y = Math.min(Math.max(v.y, b.y1 + 2 - up), Math.max(0, b.y0 - 1)); this.clampView();
   },
   nudge(dx, dy) { this.relocate(o => ({ x: o.x + dx, y: o.y + dy })); },
   selUi() {
@@ -119,6 +153,7 @@ const Editor = {
     $('palette').hidden = on; $('selbar').hidden = !on;
     $('selcount').textContent = n ? n + (n === 1 ? ' object' : ' objects') : 'Tap or drag a box to select';
     for (const b of $('selbar').querySelectorAll('button')) b.hidden = !n;
+    $('tweak').hidden = on || !n;   // touch screens only: the same actions as the keys
   },
 
   /* ---------- Tools ---------- */
@@ -128,8 +163,9 @@ const Editor = {
     this.selUi(); this.paletteUi(); this.dirty = true;
   },
   setBrush(t) { this.brush = t; this.setTool('build'); },
-  turned(t, r) { const step = TYPES[t].turns; return step ? (r + Number(step)) & 3 : 0; },
-  turnBrush() { if (this.tool === 'select') return this.selection('turn'); if (TYPES[this.brush].turns) { this.turns[this.brush] = this.turned(this.brush, this.turns[this.brush] || 0); this.paletteUi(); this.dirty = true; } },
+  turned(t, r, dir = 1) { const step = TYPES[t].turns; return step ? (r + Number(step) * dir) & 3 : 0; },
+  /* The rotation the next piece gets. The end of a row of ground spikes is shown the same way up as its start. */
+  brushTurn(t) { return this.turns[t === 'pit-end' ? 'pit' : t] || 0; },
   paletteUi() {
     const box = $('palette');
     if (!box.children.length) {
@@ -137,11 +173,11 @@ const Editor = {
         const b = document.createElement('button'); b.className = 'brush'; b.dataset.brush = t; b.title = info.name; b.setAttribute('aria-label', info.name);
         b.append(document.createElement('canvas')); b.onclick = () => this.setBrush(t); box.append(b);
       }
-      const b = document.createElement('button'); b.className = 'brush turn'; b.id = 'e-turn'; b.setAttribute('aria-label', 'Rotate piece'); b.title = 'Rotate piece (R)';
-      b.innerHTML = '<svg><use href="#i-turn"/></svg>'; b.onclick = () => this.turnBrush(); box.prepend(b);
+      const b = document.createElement('button'); b.className = 'brush turn'; b.id = 'e-turn'; b.setAttribute('aria-label', 'Rotate piece'); b.title = 'Rotate piece (Q and E)';
+      b.innerHTML = '<svg><use href="#i-turn"/></svg>'; b.onclick = () => this.spin(1); box.prepend(b);
     }
-    for (const b of box.querySelectorAll('[data-brush]')) { b.setAttribute('aria-pressed', this.tool === 'build' && b.dataset.brush === this.brush); App.R.icon(b.firstChild, b.dataset.brush, this.turns[b.dataset.brush] || 0); }
-    $('e-turn').disabled = !TYPES[this.brush].turns;
+    for (const b of box.querySelectorAll('[data-brush]')) { b.setAttribute('aria-pressed', this.tool === 'build' && b.dataset.brush === this.brush); App.R.icon(b.firstChild, b.dataset.brush, this.brushTurn(b.dataset.brush)); }
+    $('e-turn').disabled = !TYPES[this.brush].turns && this.brush !== 'pit-end' && !this.selected.size;
   },
 
   /* ---------- View ---------- */
@@ -200,6 +236,10 @@ const Editor = {
     if (this.pinch) { if (!this.pointers.size) this.pinch = null; else this.pinch = this.grip() || this.pinch; return; }
     if (this.tx) cancelled ? this.revert() : this.commit();
     if (this.stroke?.done && !cancelled) this.setBrush(this.brush === 'pit' ? 'pit-end' : 'pit');   // after a start comes an end
+    if (this.stroke?.mode === 'build' && !cancelled) {   // what was just placed can be adjusted straight away
+      this.selected.clear(); if (this.cells.has(this.stroke.last)) this.selected.add(this.stroke.last);
+      this.selUi();
+    }
     if (this.marquee && !cancelled) {
       const m = this.marquee, x0 = Math.floor(Math.min(m.x0, m.x1)), x1 = Math.floor(Math.max(m.x0, m.x1)), y0 = Math.floor(Math.min(m.y0, m.y1)), y1 = Math.floor(Math.max(m.y0, m.y1));
       if (!m.add) this.selected.clear();
@@ -218,16 +258,16 @@ const Editor = {
     if (e.shiftKey) this.pan(0, -(e.deltaY || e.deltaX) * k); else if (e.deltaX) this.pan(-e.deltaX * k, -e.deltaY * k); else this.pan(-e.deltaY * k, 0);
   },
   key(e) {
-    const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1] }[k];
+    const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1], a: [-1, 0], d: [1, 0], w: [0, 1], s: [0, -1] }[k];
     if (cmd && k === 'z') e.shiftKey ? this.redo() : this.undo();
     else if (cmd && k === 'y') this.redo();
     else if (cmd && k === 'd') { if (this.selected.size) this.selection('copy'); }
     else if (cmd && k === 'a') { this.setTool('select'); this.selected = new Set(this.cells.keys()); this.selUi(); this.dirty = true; }
     else if (cmd) return;
-    else if (arrows) { if (e.target === $('e-pos')) return; if (this.selected.size) this.nudge(...arrows); else { this.view.x += arrows[0] * 2; this.view.y += arrows[1] * 2; this.clampView(); } }
+    else if (arrows) { if (e.target === $('e-pos') && k.length > 1) return; if (this.selected.size) this.step(...arrows); else { this.view.x += arrows[0] * 2; this.view.y += arrows[1] * 2; this.clampView(); } }
     else if (k === 'delete' || k === 'backspace') { if (this.selected.size) this.selection('trash'); }
-    else if (k === 'r') this.turnBrush();
-    else if ({ b: 1, e: 1, s: 1, m: 1 }[k]) this.setTool({ b: 'build', e: 'erase', s: 'select', m: 'move' }[k]);
+    else if (k === 'q' || k === 'e' || k === 'r') { if (!e.repeat) this.spin(k === 'q' ? -1 : 1); }
+    else if ({ b: 1, x: 1, v: 1, m: 1 }[k]) this.setTool({ b: 'build', x: 'erase', v: 'select', m: 'move' }[k]);
     else if (k === '+' || k === '=') this.zoom(1.25); else if (k === '-') this.zoom(0.8);
     else if (k === 'escape') { this.selected.clear(); this.selUi(); this.dirty = true; }
     else if (k >= '1' && k <= '9' && k.length === 1) this.setBrush(Object.keys(TYPES)[k - 1]);
@@ -269,18 +309,19 @@ const Editor = {
       for (const k of this.selected) {
         const o = this.cells.get(k), x = o.x + (moving ? this.drag.dx : 0), y = o.y + (moving ? this.drag.dy : 0);
         if (moving) R.stamp(o.t, o.r, 255, x, y);
-        g.fillStyle = 'rgba(43,232,187,.3)'; g.fillRect(R.sx(x), R.sy(y + 1), s, s); g.strokeStyle = '#fff'; g.strokeRect(R.sx(x), R.sy(y + 1), s, s);
+        g.fillStyle = `rgba(43,232,187,${this.tool === 'build' ? 0.12 : 0.3})`; g.fillRect(R.sx(x), R.sy(y + 1), s, s); g.strokeStyle = '#fff'; g.strokeRect(R.sx(x), R.sy(y + 1), s, s);
       }
     }
     if (this.marquee) { const m = this.marquee, a = R.sx(Math.min(m.x0, m.x1)), b = R.sy(Math.max(m.y0, m.y1)), w = Math.abs(m.x1 - m.x0) * s, h = Math.abs(m.y1 - m.y0) * s; g.fillStyle = 'rgba(43,232,187,.25)'; g.fillRect(a, b, w, h); g.strokeStyle = '#fff'; g.lineWidth = 2 * R.dpr; g.strokeRect(a, b, w, h); }
     // what a click would place
     const hv = this.hover;
-    if (hv && !this.stroke && hv.x >= 0 && hv.y >= 0 && hv.y <= this.MAX_Y && (this.tool === 'build' || this.tool === 'erase')) {
+    const own = hv && this.tool === 'build' && this.selected.has(placeOf({ t: this.brush, ...hv }));   // no ghost on top of the piece just placed
+    if (hv && !own && !this.stroke && hv.x >= 0 && hv.y >= 0 && hv.y <= this.MAX_Y && (this.tool === 'build' || this.tool === 'erase')) {
       if (this.tool === 'build') {
         g.globalAlpha = 0.6;
         // a ground spike marker also shows the row it would complete
         if (TYPES[this.brush].kind === 'pit') { const o = { t: this.brush, x: hv.x, y: hv.y, r: this.turns[this.brush] || 0 }, k = placeOf(o); R.pits(pitSpans([...[...this.cells].filter(([q, c]) => q !== k && c.y === hv.y).map(([, c]) => c), o]).filter(p => p.keys.includes(k))); }
-        R.stamp(this.brush, this.turns[this.brush] || 0, 255, hv.x, hv.y); g.globalAlpha = 1;
+        R.stamp(this.brush, this.brushTurn(this.brush), 255, hv.x, hv.y); g.globalAlpha = 1;
       }
       g.strokeStyle = this.tool === 'erase' ? '#ff1f5a' : '#fff'; g.lineWidth = 2 * R.dpr; g.strokeRect(R.sx(hv.x), R.sy(hv.y + 1), s, s);
     }

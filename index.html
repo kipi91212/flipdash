@@ -81,7 +81,7 @@
     <button id="e-test" class="btn main"><svg><use href="#i-play"/></svg>Test</button>
   </div>
   <label id="scrub"><span class="sr">Position in level</span><input id="e-pos" type="range" min="0" max="60" step="1" value="0"></label>
-  <div id="zoom"><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button></div>
+  <div id="zoom"><div id="tweak" hidden><button class="round mirror" data-do="left" aria-label="Rotate left"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="right" aria-label="Rotate right"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="a" aria-label="Move left"><svg><use href="#i-back"/></svg></button><button class="round" data-do="d" aria-label="Move right"><svg><use href="#i-next"/></svg></button><button class="round up" data-do="w" aria-label="Move up"><svg><use href="#i-next"/></svg></button><button class="round down" data-do="s" aria-label="Move down"><svg><use href="#i-next"/></svg></button><button class="round" data-do="trash" aria-label="Delete"><svg><use href="#i-trash"/></svg></button></div><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button></div>
   <div id="botbar" class="bar">
     <div id="tools" role="radiogroup" aria-label="Tool">
       <button class="tool" data-tool="build" role="radio"><svg><use href="#i-build"/></svg><span>Build</span></button>
