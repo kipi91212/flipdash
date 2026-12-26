@@ -6,6 +6,8 @@ const Editor = {
   cells: new Map(),            // placeOf(o) -> { t, x, y, r }: one object per square on each of two layers
   undoList: [], redoList: [], tx: null,
   tool: 'build', brush: 'block', turns: {},   // turns: the rotation last used for each type
+  props: {},                   // the extra choices last used for each type that has them
+  grab: null,                  // the arrow being dragged
   view: { x: -2, y: 0, cell: 40 },
   selected: new Set(), marquee: null, drag: null, hover: null,
   pointers: new Map(), pinch: null, stroke: null,
@@ -23,8 +25,9 @@ const Editor = {
       this.view = { x: -2, y: 0, cell: innerWidth < 600 ? 34 : 44 };
       this.setTool('build');
     }
-    this.pointers.clear(); this.stroke = this.pinch = this.drag = this.marquee = this.hover = null;
+    this.pointers.clear(); this.stroke = this.pinch = this.drag = this.marquee = this.hover = this.grab = null;
     this.refresh();
+    if (!Songs.ready(level.song)) Songs.load(level.song.id).catch(() => {});   // so that it is there when wanted
   },
   level() { return { ...this.meta, objects: [...this.cells.values()] }; },
   save() {
@@ -40,7 +43,13 @@ const Editor = {
    * `playing` is the song now sounding, so if anything else stops or replaces it, this ends too. */
   playing: null,
   playMusic(on) {
-    if (!on && !this.playing) return;
+    if (!on && !this.playing) { this.wanted = false; return; }
+    this.wanted = on;
+    if (on && !Songs.ready(this.meta.song)) {
+      const id = this.meta.song.id; App.toast('Getting the song ready');
+      Songs.load(id).then(() => { if (this.wanted && this.id && this.meta.song.id === id && App.screen === 'edit') this.playMusic(true); }, e => App.toast(e.message));
+      return;
+    }
     if (this.playing && Sound.run === this.playing) Sound.stop(0.05);
     this.playing = null;
     if (on) {
@@ -63,16 +72,15 @@ const Editor = {
     return x;
   },
   /* A line for each beat: where the cube's middle is on the beat. Orange starts a bar, yellow is a
-   * beat and green is halfway between two. The last ones the music passed shine. */
+   * beat (or one you marked yourself) and green is halfway between two. The last ones passed shine. */
   beats(head) {
     if (Store.settings.beats === false) return;
-    const R = App.R, g = R.ctx, half = PHYS.speed * 30 / SONGS[this.meta.song % SONGS.length].bpm, bottom = R.sy(0), close = half * R.s < 24 * R.dpr;
-    for (let i = Math.max(0, Math.floor((R.x0 - 0.5) / half)); i * half + 0.5 < R.x1; i++) {
-      const kind = i % 8 === 0 ? 0 : i % 2 === 0 ? 1 : 2;
+    const R = App.R, g = R.ctx, V = PHYS.speed, b = songBeats(this.meta.song), bottom = R.sy(0), close = !b.marks && 30 / b.bpm * V * R.s < 24 * R.dpr;
+    for (const [t, kind] of beatsBetween(b, (R.x0 - 1) / V, R.x1 / V)) {
       if (kind === 2 && close) continue;
-      const since = head == null ? 9 : (head - i * half) / PHYS.speed, lit = since >= 0 && !calmMotion.matches ? Math.max(0, 1 - since * 3) : 0, w = ([2.5, 2, 1.2][kind] + lit * 3) * R.dpr;
+      const since = head == null ? 9 : head / V - t, lit = since >= 0 && !calmMotion.matches ? Math.max(0, 1 - since * 3) : 0, w = ([2.5, 2, 1.2][kind] + lit * 3) * R.dpr;
       g.globalAlpha = Math.min(1, [0.95, 0.7, 0.5][kind] + lit); g.fillStyle = ['#ff9a1f', '#ffe14a', '#4dff88'][kind];
-      g.fillRect(R.sx(i * half + 0.5) - w / 2, 0, w, bottom);
+      g.fillRect(R.sx(t * V + 0.5) - w / 2, 0, w, bottom);
     }
     g.globalAlpha = 1;
   },
@@ -86,6 +94,7 @@ const Editor = {
     // the floor and ceiling each portal opens, up to the next portal
     const portals = [...this.cells.values()].filter(o => TYPES[o.t].kind === 'portal').sort((a, b) => a.x - b.x);
     this.rooms = portals.map((o, i) => ({ x0: o.x, x1: portals[i + 1]?.x ?? this.endX, color: MODES[TYPES[o.t].mode].color, ...roomFor(TYPES[o.t].mode, o.y) })).filter(o => o.ceil);
+    this.colours = [...this.cells.values()].filter(o => o.t === 'color').sort((a, b) => a.x - b.x || a.y - b.y);
     $('e-name').firstElementChild.textContent = this.meta.name;
     $('e-undo').disabled = !this.undoList.length; $('e-redo').disabled = !this.redoList.length;
     for (const k of this.selected) if (!this.cells.has(k)) this.selected.delete(k);
@@ -97,9 +106,10 @@ const Editor = {
   /* Set or clear (obj = null) a square. `back`: which layer to clear. */
   put(x, y, obj, back) {
     if (x < 0 || y < 0 || x > this.MAX_X || y > this.MAX_Y) return false;
+    const same = (a, b) => a.t === b.t && a.r === b.r && a.m === b.m && Object.keys(PROPS).every(k => a[k] === b[k]);
     const key = obj ? placeOf({ t: obj.t, x, y }) : x + ',' + y + (back ? '~' : ''), was = this.cells.get(key) || null;
     if (!obj && !was) return false;
-    if (obj && was && was.t === obj.t && was.r === obj.r) return false;
+    if (obj && was && same(was, obj)) return false;
     if (obj && !was && this.cells.size >= this.MAX_OBJECTS) { App.toast('This level is full.'); return false; }
     if (!this.tx.has(key)) this.tx.set(key, was);
     if (obj) this.cells.set(key, { ...obj, x, y }); else this.cells.delete(key);
@@ -114,30 +124,45 @@ const Editor = {
     this.changed();
   },
   revert() { if (!this.tx) return; for (const [k, before] of this.tx) before ? this.cells.set(k, before) : this.cells.delete(k); this.tx = null; this.refresh(); },
-  undo() { const e = this.undoList.pop(); if (!e) return; for (const [k, before] of e) before ? this.cells.set(k, before) : this.cells.delete(k); this.redoList.push(e); this.selected.clear(); this.changed(); },
-  redo() { const e = this.redoList.pop(); if (!e) return; for (const [k, , after] of e) after ? this.cells.set(k, after) : this.cells.delete(k); this.undoList.push(e); this.selected.clear(); this.changed(); },
+  undo() { const e = this.undoList.pop(); if (!e) return; Sound.fx('undo'); for (const [k, before] of e) before ? this.cells.set(k, before) : this.cells.delete(k); this.redoList.push(e); this.selected.clear(); this.changed(); },
+  redo() { const e = this.redoList.pop(); if (!e) return; Sound.fx('redo'); for (const [k, , after] of e) after ? this.cells.set(k, after) : this.cells.delete(k); this.undoList.push(e); this.selected.clear(); this.changed(); },
 
   remove(o) { return this.put(o.x, o.y, null, TYPES[o.t].back); },
 
-  /* The object at a square, the front layer first. Portals can be hit anywhere along their height. */
-  hit(x, y) { return this.cells.get(x + ',' + y) || this.cells.get(x + ',' + y + '~') || [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && isTall(o.t)); },
+  /* The object at a square, the front layer first, then those halfway into it. p: the exact point, if
+   * known. Portals can be hit anywhere along their height. */
+  hit(x, y, p) {
+    const found = this.cells.get(x + ',' + y) || this.cells.get(x + ',' + y + '~'); if (found) return found;
+    for (const i of [0, -0.5, 0.5]) for (const j of [0, -0.5, 0.5]) {
+      const o = (i || j) && this.cells.get((x + i) + ',' + (y + j) + '~');
+      if (o && (!p || (p.x >= o.x && p.x < o.x + 1 && p.y >= o.y && p.y < o.y + 1))) return o;
+    }
+    return [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && isTall(o.t));
+  },
 
   paint(x, y) {
     if (this.stroke.mode === 'erase') {
-      const o = this.hit(x, y); if (o && this.remove(o)) this.refresh(); return;
+      const o = this.hit(x, y); if (o && this.remove(o)) { Sound.fx('erase'); this.refresh(); } return;
     }
     const pit = TYPES[this.brush].kind === 'pit';
     if (x >= 0 && y >= 0 && x <= this.MAX_X && y <= this.MAX_Y && !(pit && this.stroke.done)) this.stroke.last = placeOf({ t: this.brush, x, y });
     if (pit && this.stroke.done) return;   // one marker for each click, however far the pointer moves
     if (this.brush === 'start') for (const o of [...this.cells.values()]) if (o.t === 'start' && (o.x !== x || o.y !== y)) this.remove(o);
-    if (this.put(x, y, { t: this.brush, r: this.turns[this.brush] || 0 })) { this.stroke.done = pit; Sound.fx('place'); this.refresh(); }
+    if (this.put(x, y, this.fresh(this.brush))) { this.stroke.done = pit; Sound.fx('place'); this.refresh(); }
   },
 
+  /* A new piece of a type, with the rotation and choices last used. */
+  fresh(t) { return { t, r: this.turns[t] || 0, ...TYPES[t].props, ...this.props[t] }; },
+
   /* ---------- Selection ---------- */
+  picked() { return [...this.selected].map(k => this.cells.get(k)); },
+  /* How far one step goes: half a square, if everything selected can sit there. */
+  grid() { return this.selected.size && this.picked().every(o => TYPES[o.t].half) ? 0.5 : 1; },
+  /* The whole squares around what is selected. */
   bounds() {
     let a = Infinity, b = Infinity, c = -1, d = -1;
     for (const k of this.selected) { const o = this.cells.get(k); a = Math.min(a, o.x); b = Math.min(b, o.y); c = Math.max(c, o.x); d = Math.max(d, o.y); }
-    return { x0: a, y0: b, x1: c, y1: d };
+    return { x0: Math.floor(a), y0: Math.floor(b), x1: Math.ceil(c), y1: Math.ceil(d) };
   },
   /* Lift the selected objects and put each down again where place(o, bounds) says. */
   relocate(place, keepOriginals) {
@@ -146,7 +171,7 @@ const Editor = {
     const list = [...this.selected].map(k => this.cells.get(k)), b = this.bounds();
     let moved = list.map(o => ({ ...o, ...place(o, b) }));
     if (keepOriginals) moved = moved.filter(o => o.t !== 'start');
-    if (moved.some(o => o.x < 0 || o.y < 0 || o.x > this.MAX_X || o.y > this.MAX_Y)) return App.toast('That would go outside the level.');
+    if (moved.some(o => o.x < 0 || o.y < 0 || o.x > this.MAX_X || o.y > this.MAX_Y)) { Sound.fx('nope'); return App.toast('That would go outside the level.'); }
     this.begin();
     if (!keepOriginals) for (const o of list) this.remove(o);
     this.selected.clear();
@@ -154,19 +179,26 @@ const Editor = {
     this.commit(); this.refresh();
   },
   selection(action) {
-    if (action === 'copy') { const w = this.bounds(); this.relocate(o => ({ x: o.x + w.x1 - w.x0 + 1 }), true); }
+    if (action === 'copy') { const w = this.bounds(); this.relocate(o => this.shifted(o, w.x1 - w.x0 + 1, 0), true); Sound.fx('copy'); }
     if (action === 'turn') this.spin(1);
-    if (action === 'trash') { this.begin(); for (const k of [...this.selected]) { this.remove(this.cells.get(k)); } this.selected.clear(); this.commit(); }
+    if (action === 'move') return this.addMotion();
+    if (action === 'trash') { Sound.fx('erase'); this.begin(); for (const k of [...this.selected]) { this.remove(this.cells.get(k)); } this.selected.clear(); this.commit(); }
+  },
+  /* A piece moved along takes the timing of its movement with it. */
+  shifted(o, dx, dy) {
+    const m = motion(o.m), to = { x: o.x + dx, y: o.y + dy };
+    if (m && dx) { const s = m.s + dx, e = m.e + dx; to.m = motionText({ ...m, s: Math.max(-99, s), e: Math.max(-98, e) }); }
+    return to;
   },
   /* Rotate what is selected, or else the piece about to be placed. dir: 1 right (clockwise), -1 left. */
   spin(dir) {
     const list = [...this.selected].map(k => this.cells.get(k));
     if (!list.length) {
       const t = this.brush === 'pit-end' ? 'pit' : this.brush;
-      if (this.tool === 'build') { this.turns[t] = this.turned(t, this.turns[t] || 0, dir); this.paletteUi(); this.dirty = true; }
+      if (this.tool === 'build') { Sound.fx('turn'); this.turns[t] = this.turned(t, this.turns[t] || 0, dir); this.paletteUi(); this.dirty = true; }
       return;
     }
-    this.hover = null;
+    this.hover = null; Sound.fx('turn');
     if (list.length > 1) return this.relocate((o, b) => ({ x: b.x0 + (dir > 0 ? o.y - b.y0 : b.y1 - o.y), y: b.y0 + (dir > 0 ? b.x1 - o.x : o.x - b.x0), r: this.turned(o.t, o.r, dir) }));
     // a row of ground spikes takes its direction from its start, so rotating the end rotates that
     let o = list[0];
@@ -176,26 +208,120 @@ const Editor = {
     this.begin(); this.put(o.x, o.y, { ...o, r }); this.commit();
     if (this.tool === 'build') { this.turns[o.t] = r; this.paletteUi(); }   // the next one matches
   },
-  /* Move what is selected one square, hopping over any squares that are already taken. */
+  /* Move what is selected one square (or half), hopping over any squares that are already taken. */
   step(dx, dy) {
-    const list = [...this.selected].map(k => this.cells.get(k));
+    const list = this.picked(), by = this.grid();
     if (!list.length) return;
+    dx *= by; dy *= by;
     const inside = n => list.every(o => { const x = o.x + dx * n, y = o.y + dy * n; return x >= 0 && y >= 0 && x <= this.MAX_X && y <= this.MAX_Y; });
     const free = n => list.every(o => { const k = placeOf({ t: o.t, x: o.x + dx * n, y: o.y + dy * n }); return !this.cells.has(k) || this.selected.has(k); });
     let n = 1; while (inside(n) && !free(n)) n++;
     this.hover = null;
-    if (!inside(n)) return n > 1 ? App.toast('There is no free square that way.') : undefined;
+    if (!inside(n)) { Sound.fx('nope'); return n > 1 ? App.toast('There is no free square that way.') : undefined; }
+    Sound.fx('step');
     this.nudge(dx * n, dy * n);
     // keep it in view
     const b = this.bounds(), v = this.view, across = App.R.cssW / v.cell, up = (this.base() - $('zoom').offsetTop) / v.cell;
     v.x = Math.min(Math.max(v.x, b.x1 + 2 - across), b.x0 - 1); v.y = Math.min(Math.max(v.y, b.y1 + 2 - up), Math.max(0, b.y0 - 1)); this.clampView();
   },
-  nudge(dx, dy) { this.relocate(o => ({ x: o.x + dx, y: o.y + dy })); },
+  nudge(dx, dy) { this.relocate(o => this.shifted(o, dx, dy)); },
+
+  /* ---------- Choices and movement ----------
+   * The selected pieces that have something to adjust: a colour or lens trigger, or a movement. */
+  tuned() {
+    const list = this.picked(), first = list.find(o => TYPES[o.t].span) || list.find(o => motion(o.m)); if (!first) return null;
+    const span = !!TYPES[first.t].span;
+    return { span, first, list: list.filter(o => span ? o.t === first.t : motion(o.m)) };
+  },
+  /* Change them. While something is dragged (`live`) it is one change to undo; commit() ends it. */
+  tune(change, live) {
+    const u = this.tuned(); if (!u) return;
+    if (!this.tx) this.begin(); else if (!live) return;
+    for (const o of u.span ? u.list : this.withPartners(u.list)) {
+      if (u.span) { const n = { ...o, ...change }; this.put(o.x, o.y, n); this.props[o.t] = Object.fromEntries(Object.keys(TYPES[o.t].props).map(k => [k, n[k]])); if ('r' in change) this.turns[o.t] = n.r; }
+      else this.put(o.x, o.y, { ...o, m: motionText({ ...motion(o.m || u.first.m), ...change }) });
+    }
+    if (live) this.refresh(); else this.commit();
+    if (u.span && 'r' in change) this.paletteUi();
+  },
+  /* Both ends of a row of ground spikes always move together. */
+  withPartners(list) {
+    const all = new Set(list.map(placeOf));
+    if (list.some(o => TYPES[o.t].kind === 'pit')) for (const p of pitSpans([...this.cells.values()])) if (p.keys.some(k => all.has(k))) p.keys.forEach(k => all.add(k));
+    return [...all].map(k => this.cells.get(k));
+  },
+  addMotion() {
+    const list = this.withPartners(this.picked().filter(o => canMove(o.t))); if (!list.length || this.tx) return;
+    const b = this.bounds(), s = Math.max(0, b.x0 - 8), had = list.find(o => motion(o.m));
+    const m = had ? had.m : motionText({ s, e: Math.max(s + 4, b.x0 - 3), dx: 0, dy: 3, f: 1, c: 0 });
+    this.begin(); for (const o of list) this.put(o.x, o.y, { ...o, m }); this.commit(); Sound.fx('select');
+  },
+  dropMotion() {
+    const list = this.withPartners(this.picked()).filter(o => o.m); if (this.tx) return;
+    this.begin(); for (const { m, ...o } of list) this.put(o.x, o.y, o); this.commit(); Sound.fx('erase');
+  },
+  /* Everything that moves exactly like the first selected piece. */
+  family() { const m = this.tuned()?.first.m; return m ? [...this.cells].filter(([, o]) => o.m === m).map(([k]) => k) : []; },
+  pickFamily() { const keys = this.family(); this.setTool('select'); this.selected = new Set(keys); Sound.fx('select'); this.selUi(); this.dirty = true; },
+  tuneUi() {
+    const u = this.tuned(), show = (id, on) => { $(id).hidden = !on; }, set = (id, v) => { const i = $(id); if (document.activeElement !== i || i.tagName === 'SELECT') i.value = v; };
+    show('props', u); if (!u) { show('picker', false); return; }
+    const o = u.first, lens = o.t === 'lens', color = o.t === 'color', m = !u.span && motion(o.m);
+    show('m-color', color); show('m-way', lens); show('m-warp-l', lens && !(o.r & 2)); show('m-size-l', lens && !(o.r & 2)); show('m-ease-l', m); show('m-cont', m); show('m-off', m);
+    if (!color) show('picker', false);
+    if (color) {
+      $('m-color').firstElementChild.style.background = '#' + o.c;
+      const [h, s, v] = hexHsv('#' + o.c), keep = this.hsv; // grey has no hue and black no saturation: remember them
+      if (!keep || hsvHex(...keep) !== '#' + o.c) this.hsv = [h, s, v];
+      const [H, Q, V] = this.hsv; set('k-h', H); set('k-s', Q * 100); set('k-v', V * 100);
+      $('k-s').style.setProperty('--track', `linear-gradient(90deg, ${hsvHex(H, 0, V)}, ${hsvHex(H, 1, V)})`); $('k-v').style.setProperty('--track', `linear-gradient(90deg, #000, ${hsvHex(H, Q, 1)})`);
+      for (const b of $('swatches').children) b.setAttribute('aria-pressed', b.dataset.c === o.c);
+    }
+    if (lens) { $('m-way').textContent = o.r & 2 ? 'Opens up' : 'Closes in'; set('m-warp', o.w); set('m-size', o.z); }
+    if (m) {
+      set('m-ease', m.f); $('m-cont').setAttribute('aria-pressed', !!m.c);
+      $('m-curve').setAttribute('d', 'M' + Array.from({ length: 33 }, (_, i) => `${(2 + i / 32 * 20).toFixed(1)} ${(18 - EASES[m.f][1](i / 32) * 12).toFixed(1)}`).join('L'));
+    }
+    const kin = m ? this.family().length : 0, more = kin > u.list.length; show('m-kin', more); if (more) $('m-kin').textContent = `Select all ${kin}`;
+  },
+  setHsv(i, v) { this.hsv = [...this.hsv]; this.hsv[i] = v; this.tune({ c: hsvHex(...this.hsv).slice(1) }, true); },
+
+  /* The ends of arrows that can be dragged, in screen pixels. */
+  handles() {
+    const u = this.tuned(), R = App.R; if (!u || this.drag) return [];
+    if (u.span) { const o = u.first; return [{ id: 'd', x: R.sx(o.x + 1 + o.d) + 13 * R.dpr, y: R.sy(o.y + 0.5) }]; }
+    const m = motion(u.first.m), y = this.railY(), a = R.sx(m.s + 0.5), b = R.sx(m.e + 0.5), c = this.middle(u.list);
+    return [{ id: 'e', x: b, y }, { id: 's', x: a, y }, { id: 'v', x: R.sx(c.x + m.dx), y: R.sy(c.y + m.dy) }, { id: 'b', x: (a + b) / 2, y, half: (b - a) / 2 }];
+  },
+  /* The timeline of a movement runs along the ground at the bottom of the view. */
+  railY() { const R = App.R; return (this.base() + Math.min(70, R.cssH * 0.1) / 2) * R.dpr; },
+  middle(list) { let a = 1e9, b = 1e9, c = -1, d = -1; for (const o of list) { a = Math.min(a, o.x); b = Math.min(b, o.y); c = Math.max(c, o.x + 1); d = Math.max(d, o.y + 1); } return { x: (a + c) / 2, y: (b + d) / 2 }; },
+  handleAt(e) {
+    this.aim();
+    const R = App.R, x = e.clientX * R.dpr, y = e.clientY * R.dpr, reach = (e.pointerType === 'mouse' ? 16 : 26) * R.dpr; let best = null, near = reach;
+    for (const h of this.handles()) { const d = h.id === 'b' ? (Math.abs(y - h.y) < reach && Math.abs(x - h.x) < h.half ? reach - 1 : 1e9) : Math.hypot(x - h.x, y - h.y); if (d < near) { near = d; best = h; } }
+    return best && { id: best.id, dx: x - best.x, dy: y - best.y, from: this.tuned().first, p: this.at(e) };
+  },
+  drags(e) {
+    const g = this.grab, R = App.R, half = v => Math.round(v * 2) / 2, x = (e.clientX * R.dpr - g.dx - R.ox) / R.s, y = (R.oy - e.clientY * R.dpr + g.dy) / R.s;
+    let to;
+    if (g.id === 'd') to = { d: clamp(half(x - 13 * R.dpr / R.s - g.from.x - 1), 0, 400) };
+    else {
+      const m = motion(g.from.m);
+      if (g.id === 's') to = { s: clamp(half(x - 0.5), -20, m.e - 0.5) };
+      if (g.id === 'e') to = { e: clamp(half(x - 0.5), m.s + 0.5, 19999) };
+      if (g.id === 'b') { const by = Math.max(-20 - m.s, half(this.at(e).x - g.p.x)); to = { s: m.s + by, e: m.e + by }; }
+      if (g.id === 'v') { const c = g.c ||= this.middle(this.tuned().list); to = { dx: clamp(half(x - c.x), -200, 200), dy: clamp(half(y - c.y), -200, 200) }; }
+    }
+    const key = Object.values(to).join(); if (key === g.key) return;
+    if (g.key != null) Sound.fx('notch'); g.key = key; this.tune(to, true);
+  },
   selUi() {
     const on = this.tool === 'select', n = this.selected.size;
     $('palette').hidden = on; $('selbar').hidden = !on;
     $('selcount').textContent = n ? n + (n === 1 ? ' object' : ' objects') : 'Tap or drag a box to select';
-    for (const b of $('selbar').querySelectorAll('button')) b.hidden = !n;
+    for (const b of $('selbar').querySelectorAll('button')) b.hidden = !n || (b.dataset.sel === 'move' && !this.picked().some(o => canMove(o.t) && !motion(o.m)));
+    this.tuneUi();
     $('tweak').hidden = on || !n;   // touch screens only: the same actions as the keys
   },
 
@@ -219,7 +345,7 @@ const Editor = {
       const b = document.createElement('button'); b.className = 'brush turn'; b.id = 'e-turn'; b.setAttribute('aria-label', 'Rotate piece'); b.title = 'Rotate piece (Q and E)';
       b.innerHTML = '<svg><use href="#i-turn"/></svg>'; b.onclick = () => this.spin(1); box.prepend(b);
     }
-    for (const b of box.querySelectorAll('[data-brush]')) { b.setAttribute('aria-pressed', this.tool === 'build' && b.dataset.brush === this.brush); App.R.icon(b.firstChild, b.dataset.brush, this.brushTurn(b.dataset.brush)); }
+    for (const b of box.querySelectorAll('[data-brush]')) { b.setAttribute('aria-pressed', this.tool === 'build' && b.dataset.brush === this.brush); App.R.icon(b.firstChild, b.dataset.brush, this.brushTurn(b.dataset.brush), this.props[b.dataset.brush]); }
     $('e-turn').disabled = !TYPES[this.brush].turns && this.brush !== 'pit-end' && !this.selected.size;
   },
 
@@ -241,13 +367,14 @@ const Editor = {
   down(e) {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 2) {   // a second finger: cancel what the first one started, then pinch and pan
-      this.revert(); this.stroke = this.marquee = this.drag = null; this.pinch = this.grip(); return;
+      this.revert(); this.stroke = this.marquee = this.drag = this.grab = null; this.pinch = this.grip(); return;
     }
     if (this.pointers.size > 2) return;
-    const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y), target = this.hit(cx, cy), key = target ? placeOf(target) : '';
+    const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y), target = this.hit(cx, cy, p), key = target ? placeOf(target) : '';
     if (e.button === 1 || (e.button === 2 && this.tool !== 'build') || this.tool === 'move' || this.space) { this.stroke = { mode: 'pan', x: e.clientX, y: e.clientY }; return; }
+    if (this.tool !== 'erase' && e.button !== 2 && (this.grab = this.handleAt(e))) { this.begin(); this.hover = null; this.dirty = true; return; }
     if (this.tool === 'select') {
-      if (this.selected.has(key)) this.drag = { x: cx, y: cy, dx: 0, dy: 0 };
+      if (this.selected.has(key)) this.drag = { x: p.x, y: p.y, dx: 0, dy: 0, by: this.grid() };
       else this.marquee = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey };
       return;
     }
@@ -264,6 +391,7 @@ const Editor = {
       this.pan(g.x - this.pinch.x, g.y - this.pinch.y); if (this.pinch.d > 20) this.zoom(g.d / this.pinch.d, g.x, g.y); this.pinch = g; return;
     }
     const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y);
+    if (this.grab) return this.drags(e);
     if (this.stroke?.mode === 'pan') return this.pan(dx, dy);
     if (this.stroke) {
       // fill in squares the pointer jumped over
@@ -272,12 +400,13 @@ const Editor = {
       s.x = cx; s.y = cy; this.hover = null;
     }
     if (this.marquee) { this.marquee.x1 = p.x; this.marquee.y1 = p.y; this.dirty = true; }
-    if (this.drag) { this.drag.dx = cx - this.drag.x; this.drag.dy = cy - this.drag.y; this.dirty = true; }
+    if (this.drag) { const d = this.drag, at = d.dx + ',' + d.dy; d.dx = Math.round((p.x - d.x) / d.by) * d.by; d.dy = Math.round((p.y - d.y) / d.by) * d.by; if (at !== d.dx + ',' + d.dy) { Sound.fx('notch'); this.dirty = true; } }
   },
   up(e, cancelled) {
     if (!this.pointers.delete(e.pointerId)) return;
     if (this.pinch) { if (!this.pointers.size) this.pinch = null; else this.pinch = this.grip() || this.pinch; return; }
     if (this.tx) cancelled ? this.revert() : this.commit();
+    if (this.grab) { this.grab = null; this.dirty = true; return; }
     if (this.stroke?.done && !cancelled) this.setBrush(this.brush === 'pit' ? 'pit-end' : 'pit');   // after a start comes an end
     if (this.stroke?.mode === 'build' && !cancelled) {   // what was just placed can be adjusted straight away
       this.selected.clear(); if (this.cells.has(this.stroke.last)) this.selected.add(this.stroke.last);
@@ -286,10 +415,11 @@ const Editor = {
     if (this.marquee && !cancelled) {
       const m = this.marquee, x0 = Math.floor(Math.min(m.x0, m.x1)), x1 = Math.floor(Math.max(m.x0, m.x1)), y0 = Math.floor(Math.min(m.y0, m.y1)), y1 = Math.floor(Math.max(m.y0, m.y1));
       if (!m.add) this.selected.clear();
-      for (const [k, o] of this.cells) { const tall = isTall(o.t) ? 1 : 0; if (o.x >= x0 && o.x <= x1 && o.y + tall >= y0 && o.y - tall <= y1) this.selected.add(k); }
+      for (const [k, o] of this.cells) { const tall = isTall(o.t) ? 1 : 0; if (o.x + 1 > x0 && o.x < x1 + 1 && o.y + 1 + tall > y0 && o.y - tall < y1 + 1) this.selected.add(k); }
+      if (this.selected.size) Sound.fx('select');
       this.selUi();
     }
-    if (this.drag && !cancelled && (this.drag.dx || this.drag.dy)) { const { dx, dy } = this.drag; this.nudge(dx, dy); }
+    if (this.drag && !cancelled && (this.drag.dx || this.drag.dy)) { const { dx, dy } = this.drag; this.nudge(dx, dy); Sound.fx('place'); }
     this.stroke = this.marquee = this.drag = null; this.dirty = true;
   },
   grip() { const [a, b] = [...this.pointers.values()]; return b && { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; },
@@ -307,7 +437,7 @@ const Editor = {
     else if (cmd && k === 'd') { if (this.selected.size) this.selection('copy'); }
     else if (cmd && k === 'a') { this.setTool('select'); this.selected = new Set(this.cells.keys()); this.selUi(); this.dirty = true; }
     else if (cmd) return;
-    else if (arrows) { if (e.target === $('e-pos') && k.length > 1) return; if (this.selected.size) this.step(...arrows); else { this.view.x += arrows[0] * 2; this.view.y += arrows[1] * 2; this.clampView(); } }
+    else if (arrows) { if (e.target.type === 'range' && k.length > 1) return; if (this.selected.size) this.step(...arrows); else { this.view.x += arrows[0] * 2; this.view.y += arrows[1] * 2; this.clampView(); } }
     else if (k === 'delete' || k === 'backspace') { if (this.selected.size) this.selection('trash'); }
     else if (k === 'q' || k === 'e' || k === 'r') { if (!e.repeat) this.spin(k === 'q' ? -1 : 1); }
     else if ({ b: 1, x: 1, v: 1, m: 1 }[k]) this.setTool({ b: 'build', x: 'erase', v: 'select', m: 'move' }[k]);
@@ -327,10 +457,13 @@ const Editor = {
       this.dirty = true;
       if (this.follow) { const edge = head - App.R.cssW / this.view.cell * 0.4; if (edge > this.view.x) { this.view.x = edge; this.scrubUi(); } }
     }
-    if (!this.dirty) return;
+    const u = this.tuned(), glide = u && !u.span && head == null && !calmMotion.matches;   // a preview of the movement keeps running
+    if (!this.dirty && !glide) return;
     this.dirty = false;
     const R = App.R, g = R.ctx;
     R.setTheme(this.meta.theme); this.aim();
+    // colour triggers as they are for the music, for the one being adjusted, or for the middle of the view
+    R.colours = u?.first.t === 'color' && head == null ? [{ c: u.first.c, k: 1 }] : coloursAt(this.colours, head ?? (R.x0 + R.x1) / 2);
     R.background(0, 0);
     g.fillStyle = rgba(INK, 0.3); g.fillRect(0, 0, R.w, R.h);
     R.ground();
@@ -352,18 +485,18 @@ const Editor = {
       const e = this.trace.at(-1); g.strokeStyle = '#fff'; g.lineWidth = 1.5 * R.dpr; g.strokeRect(R.sx(e[0]), R.sy(e[1] + 1), s, s);
     }
     const moving = this.drag && (this.drag.dx || this.drag.dy);
-    const beat = head == null ? 0 : head / PHYS.speed * SONGS[this.meta.song % SONGS.length].bpm / 60;
-    R.objects(this.cols, { markers: true, hide: moving ? this.selected : null, pulse: head == null || calmMotion.matches ? 0 : (1 - beat % 1) ** 2 });
+    R.objects(this.cols, { markers: true, at: head, hide: moving ? this.selected : null, pulse: head == null || calmMotion.matches ? 0 : beatPulse(songBeats(this.meta.song), head / PHYS.speed) ** 2 });
     if (head != null) {   // where the music is now
       const X = R.sx(head + 0.5), w = 3 * R.dpr;
       g.fillStyle = INK; g.fillRect(X - w, 0, w * 2, R.sy(0)); g.fillStyle = '#fff'; g.fillRect(X - w / 2, 0, w, R.sy(0));
       g.globalAlpha = 0.6; R.cube(head, 0, 0); g.globalAlpha = 1;
     }
+    if (u && !moving) this.arrows(u);
     // selection
     if (this.selected.size) {
       g.lineWidth = 2 * R.dpr;
       for (const k of this.selected) {
-        const o = this.cells.get(k), x = o.x + (moving ? this.drag.dx : 0), y = o.y + (moving ? this.drag.dy : 0);
+        const o = this.cells.get(k), mv = head != null && motion(o.m), q = mv ? motionShare(mv, head) : 0, x = o.x + (moving ? this.drag.dx : 0) + (mv ? mv.dx * q : 0), y = o.y + (moving ? this.drag.dy : 0) + (mv ? mv.dy * q : 0);
         if (moving) R.stamp(o.t, o.r, 255, x, y);
         g.fillStyle = `rgba(43,232,187,${this.tool === 'build' ? 0.12 : 0.3})`; g.fillRect(R.sx(x), R.sy(y + 1), s, s); g.strokeStyle = '#fff'; g.strokeRect(R.sx(x), R.sy(y + 1), s, s);
       }
@@ -382,5 +515,46 @@ const Editor = {
       g.strokeStyle = this.tool === 'erase' ? '#ff1f5a' : '#fff'; g.lineWidth = 2 * R.dpr; g.strokeRect(R.sx(hv.x), R.sy(hv.y + 1), s, s);
     }
     if (!this.cells.size) R.worldText('Tap a square to place a piece', Math.min((R.x0 + R.x1) / 2, 60), 3, Math.min(0.55, (R.x1 - R.x0) / 26));
+    if (u && !moving) this.knobs(u);   // on top of everything, since they are for dragging
+  },
+
+  /* ---------- Arrows ---------- */
+  /* An outlined arrow, in screen pixels. */
+  arrow(x0, y0, x1, y1, color, wide = 5) {
+    const R = App.R, g = R.ctx, d = R.dpr, len = Math.hypot(x1 - x0, y1 - y0), ux = len ? (x1 - x0) / len : 1, uy = len ? (y1 - y0) / len : 0, tip = Math.min(len, 15 * d);
+    g.lineCap = g.lineJoin = 'round';
+    for (const [c, w] of [[INK, wide + 5], [color, wide]]) {
+      g.strokeStyle = c; g.lineWidth = w * d; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1);
+      if (len > 6 * d) { g.moveTo(x1 - ux * tip - uy * tip * 0.7, y1 - uy * tip + ux * tip * 0.7); g.lineTo(x1, y1); g.lineTo(x1 - ux * tip + uy * tip * 0.7, y1 - uy * tip - ux * tip * 0.7); }
+      g.stroke();
+    }
+  },
+  label(text, x, y) { const R = App.R, g = R.ctx, d = R.dpr; g.font = `700 ${13 * d}px Rubik, sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 4 * d; g.strokeStyle = INK; g.strokeText(text, x, y); g.fillStyle = '#fff'; g.fillText(text, x, y); },
+  /* Under the selected pieces: when a movement happens, and copies of the pieces on their way. */
+  arrows(u) {
+    const R = App.R, g = R.ctx, d = R.dpr; if (u.span) return;
+    const m = motion(u.first.m), top = 0, rail = this.railY();
+    g.setLineDash([6 * d, 6 * d]); g.lineWidth = 2 * d; g.strokeStyle = 'rgba(255,255,255,.75)';
+    for (const x of [m.s, m.e]) { g.beginPath(); g.moveTo(R.sx(x + 0.5), top); g.lineTo(R.sx(x + 0.5), rail); g.stroke(); }
+    g.setLineDash([]);
+    const few = u.list.slice(0, 150), ghost = (k, a) => { g.globalAlpha = a; for (const o of few) if (TYPES[o.t].kind !== 'pit') R.stamp(o.t, o.r, 255, o.x + m.dx * k, o.y + m.dy * k); g.globalAlpha = 1; };
+    if (this.head() != null) return;
+    ghost(1, 0.35);
+    if (calmMotion.matches) return;
+    const long = (m.e - m.s) / PHYS.speed, t = performance.now() / 1000 % (long + 0.7);
+    ghost(m.c ? motionShare(m, m.s + (performance.now() / 1000 % long) * PHYS.speed) : motionShare(m, m.s + t * PHYS.speed), 0.6);
+    // the cube as it would pass at that moment
+    g.globalAlpha = 0.5; R.cube(m.s + Math.min(m.c ? performance.now() / 1000 % long : t, long) * PHYS.speed, 0, 0); g.globalAlpha = 1;
+  },
+  knobs(u) {
+    const R = App.R, g = R.ctx, d = R.dpr, hs = Object.fromEntries(this.handles().map(h => [h.id, h])), secs = n => (n / PHYS.speed).toFixed(2) + ' s';
+    const knob = (h, c) => { g.beginPath(); g.arc(h.x, h.y, (this.grab?.id === h.id ? 12 : 9) * d, 0, 7); g.fillStyle = INK; g.fill(); g.beginPath(); g.arc(h.x, h.y, (this.grab?.id === h.id ? 8.5 : 6) * d, 0, 7); g.fillStyle = c; g.fill(); };
+    if (u.span) {
+      const o = u.first, h = hs.d, color = o.t === 'color' ? '#ffd91a' : '#a99bff';
+      this.arrow(R.sx(o.x + 1), h.y, h.x, h.y, color); knob(h, '#fff'); this.label(secs(o.d), Math.max((R.sx(o.x + 1) + h.x) / 2, R.sx(o.x + 1) + 22 * d), h.y - 16 * d); return;
+    }
+    const m = motion(u.first.m), c = this.middle(u.list);
+    this.arrow(R.sx(c.x), R.sy(c.y), hs.v.x, hs.v.y, '#2be8bb'); knob(hs.v, '#fff');
+    this.arrow(hs.s.x, hs.s.y, hs.e.x, hs.e.y, '#ffb13d'); knob(hs.s, '#ffb13d'); knob(hs.e, '#fff'); this.label(secs(m.e - m.s), hs.b.x, hs.b.y - 13 * d);
   }
 };

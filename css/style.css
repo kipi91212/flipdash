@@ -101,7 +101,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 20px; border-radius: 
 #zoom { flex: 1; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; padding: 12px var(--r) 0 0; }
 /* Touch screens: adjust the piece just placed. With a mouse the keys do this. */
 #zoom { position: relative; }
-#tweak { position: absolute; left: var(--l); top: 12px; right: calc(var(--r) + 56px); display: flex; flex-wrap: wrap; gap: 6px; }
+#tweak { display: flex; flex-wrap: wrap; gap: 6px; }
 #tweak .mirror svg { transform: scaleX(-1); } #tweak .up svg { transform: rotate(-90deg); } #tweak .down svg { transform: rotate(90deg); }
 @media not all and (any-pointer: coarse) { #tweak { display: none; } }
 #botbar { flex-wrap: wrap; gap: 6px 14px; padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
@@ -166,3 +166,34 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
 #e-music[aria-pressed=true] { background: var(--mint); color: var(--ink); }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
+
+/* Editor: what the selected pieces can be adjusted with */
+#float { position: absolute; left: var(--l); top: 12px; right: calc(var(--r) + 56px); display: grid; gap: 8px; justify-items: start; max-height: calc(100% - 16px); }
+#props { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 13px; border-radius: 13px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.chip svg { width: 20px; height: 20px; }
+.chip i { width: 24px; height: 24px; border-radius: 8px; border: 2px solid #fff; }
+.chip select { width: auto; min-height: 34px; padding: 0 4px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 700; }
+.chip[aria-pressed=true], .chip[aria-checked=true] { background: var(--mint); color: var(--ink); font-weight: 700; }
+#picker { width: min(290px, 100%); padding: 14px; border-radius: 20px; background: var(--paper); display: grid; gap: 8px; overflow-y: auto; pointer-events: auto; box-shadow: 0 6px 0 var(--ink); }
+#picker label { display: grid; gap: 2px; font-size: 14px; font-weight: 500; }
+#swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; padding-bottom: 2px; }
+#swatches button { height: 36px; padding: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(35, 6, 47, .25); }
+#swatches button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--ink), inset 0 0 0 2px #fff; }
+#picker input::-webkit-slider-runnable-track { height: 16px; border-radius: 8px; background: var(--track); } #picker input::-webkit-slider-thumb { margin-top: -4px; background: #fff; }
+#picker input::-moz-range-track { height: 16px; border-radius: 8px; background: var(--track); } #picker input::-moz-range-thumb { background: #fff; }
+#k-h { --track: linear-gradient(90deg, red, #ff0, lime, cyan, blue, #f0f, red); }
+
+/* Uploaded songs */
+dialog .row > .btn { flex: 1; padding-inline: 10px; } dialog .row > label { flex: 1; } dialog .row { align-items: end; }
+#u-list { display: grid; gap: 8px; }
+#u-list .song { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 16px; background: var(--mist); }
+.song > div { flex: 1; display: grid; } .song b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song .btn { min-height: 42px; padding: 6px 14px; background: var(--paper); box-shadow: none; } .song .round { width: 42px; height: 42px; } .song .sure { background: var(--hot); }
+#g-about { display: grid; gap: 10px; }
+#g-how { display: flex; gap: 8px; } #g-how .chip { flex: 1; justify-content: center; background: var(--mist); color: var(--ink); } #g-how .chip[aria-checked=true] { background: var(--mint); }
+#g-wave { width: 100%; height: 84px; border-radius: 14px; display: block; cursor: crosshair; touch-action: none; }
+#d-beats .row { align-items: center; } #g-time { min-width: 40px; font-variant-numeric: tabular-nums; text-align: right; }
+#g-taps { display: grid; gap: 12px; } #g-tap { min-height: 64px; touch-action: none; } #g-tap.hit { background: var(--mint); }
+input[type=number] { width: 100%; min-height: 46px; padding: 10px 14px; border: 2px solid #cbb4d1; border-radius: 13px; background: #fff; font-size: 16px; font-weight: 400; user-select: text; -webkit-user-select: text; }
+@media (max-height: 480px) and (min-width: 561px) { #picker { width: min(420px, 100%); grid-template-columns: 1fr 1fr; } #swatches { grid-column: 1 / -1; grid-template-columns: repeat(15, 1fr); } #swatches button { height: 26px; } }

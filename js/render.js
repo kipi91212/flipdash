@@ -15,6 +15,21 @@ const THEMES = {
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const rgba = (h, a) => `rgba(${hexRgb(h).join()},${a})`;
 const mix = (a, b, t) => { const B = hexRgb(b); return '#' + hexRgb(a).map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+/* Colours as hue (0-360), saturation and brightness (0-1), which is how the colour menu shows them. */
+function hexHsv(h) {
+  const [r, g, b] = hexRgb(h).map(v => v / 255), v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  const hue = !d ? 0 : v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [hue * 60, v ? d / v : 0, v];
+}
+function hsvHex(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  return '#' + [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0'); }).join('');
+}
+/* A whole background and ground made from one colour. */
+function tintTheme(c) {
+  const [h, s, v] = hexHsv(c), at = (dh, ds, dv) => hsvHex(h + dh, clamp(s * ds, 0, 1), clamp(v * dv, 0, 1));
+  return { sky: [at(-14, 1.1, 0.8), c, mix(at(22, 0.85, 1.15), '#ffffff', 0.3 * v)], sun: mix(c, '#ffffff', 0.35 + 0.45 * v), hills: [mix(at(6, 0.9, 1), '#ffffff', 0.08), at(-6, 1.05, 0.72), at(-14, 1.1, 0.46)], ground: [at(-10, 1.1, 0.42), at(-18, 1.1, 0.2)], edge: mix(c, '#ffffff', 0.4 + 0.4 * v) };
+}
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -24,24 +39,25 @@ class Renderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.sprites = new Map();
+    this.sceneries = new Map();
+    this.colours = [];   // what colour triggers have laid over the level's own look: { c, k }, oldest first
     this.setTheme('sunburst');
     this.resize();
   }
 
   resize() {
-    const r = this.canvas.getBoundingClientRect();
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.cssW = r.width || innerWidth; this.cssH = r.height || innerHeight;
+    this.cssW = this.canvas.offsetWidth || innerWidth; this.cssH = this.canvas.offsetHeight || innerHeight;   // not affected by the lens zoom
     this.w = this.canvas.width = Math.round(this.cssW * this.dpr);
     this.h = this.canvas.height = Math.round(this.cssH * this.dpr);
-    this.scenery = null;
+    this.sceneries.clear();
   }
 
   setTheme(key) {
     if (!Object.hasOwn(THEMES, key)) key = 'sunburst';
     if (this.themeKey === key) return;
     this.themeKey = key; this.theme = THEMES[key];
-    this.sprites.clear(); this.scenery = null;
+    this.sprites.clear(); this.sceneries.delete('');
   }
 
   /* Point the camera: world (camX, camY) sits at css pixel (left, bottom). */
@@ -56,8 +72,20 @@ class Renderer {
   sy(y) { return this.oy - y * this.s; }
 
   /* ---------- Background ---------- */
-  buildScenery() {
-    const t = this.theme, k = this.dpr > 1 ? 1.25 : 1, W = Math.round(1500 * k), H = Math.round(460 * k);
+  /* The look of a colour ('' is the level's own), kept ready so that changing does not stutter. */
+  look1(c) {
+    let v = this.sceneries.get(c);
+    if (!v) {
+      const t = c ? tintTheme('#' + c) : this.theme; v = { t, ...this.buildScenery(t) };
+      for (const k of this.sceneries.keys()) if (k && this.sceneries.size > 6) { this.sceneries.delete(k); break; }
+    } else this.sceneries.delete(c);
+    this.sceneries.set(c, v); return v;   // the latest used goes last
+  }
+  /* Every look showing now, from the bottom up, each with its strength. */
+  looks() { return [{ k: 1, ...this.look1('') }, ...this.colours.filter(q => q.k > 0).map(q => ({ k: q.k, ...this.look1(q.c) }))]; }
+  blend(looks, pick) { return looks.reduce((c, l) => c ? l.k >= 1 ? pick(l.t) : mix(c, pick(l.t), l.k) : pick(l.t), ''); }
+  buildScenery(t) {
+    const k = this.dpr > 1 ? 1.25 : 1, W = Math.round(1500 * k), H = Math.round(460 * k);
     const layer = paint => { const c = newCanvas(W, H), g = c.getContext('2d'); paint(g); return c; };
     const wave = (x, seed) => Math.sin(x * 2 + seed) * 0.5 + Math.sin(x * 3 + seed * 2.3) * 0.3 + Math.sin(x * 7 + seed * 5) * 0.12;
     const hills = (color, base, amp, seed) => layer(g => {
@@ -83,7 +111,7 @@ class Renderer {
     });
     const sky = this.ctx.createLinearGradient(0, 0, 0, this.h * 0.8);
     t.sky.forEach((c, i) => sky.addColorStop(i / 2, c));
-    this.scenery = {
+    return {
       sky,
       layers: [[hills(t.hills[0], 0.42, 0.2, 1.3), 0.06, 0.05, 1.15], [spires(t.hills[1], 77), 0.14, 0.1, 0.95], [hills(t.hills[2], 0.2, 0.13, 4.1), 0.26, 0.18, 0.95]],
       floaters: Array.from({ length: 9 }, (_, i) => ({ x: i * 173 + (i * 71) % 90, y: 0.12 + ((i * 37) % 50) / 100, r: 14 + (i * 29) % 40, spin: (i % 2 ? 1 : -1) * (0.1 + (i % 3) * 0.08) }))
@@ -91,16 +119,16 @@ class Renderer {
   }
 
   background(time, pulse, scroll = this.camX) {
-    if (!this.scenery) this.buildScenery();
-    const { ctx, w, h, theme: t, scenery: S } = this, unit = this.dpr * 60, horizon = Math.min(h * 1.2, this.sy(0));
+    const { ctx, w, h } = this, looks = this.looks(), S = looks[0], sun = this.blend(looks, t => t.sun), unit = this.dpr * 60, horizon = Math.min(h * 1.2, this.sy(0));
     ctx.globalAlpha = 1;
-    ctx.fillStyle = S.sky; ctx.fillRect(0, 0, w, h);
+    for (const l of looks) { ctx.globalAlpha = l.k; ctx.fillStyle = l.sky; ctx.fillRect(0, 0, w, h); }
+    ctx.globalAlpha = 1;
     // sun
     const R = Math.min(w, h) * 0.27, sunX = w * 0.74 - (scroll * unit * 0.012) % (w * 2), sunY = h * 0.36 + this.camY * unit * 0.03;
-    ctx.fillStyle = rgba(t.sun, 0.16); for (const m of [1.75, 1.35]) { ctx.beginPath(); ctx.arc(sunX, sunY, R * (m + pulse * 0.07), 0, 7); ctx.fill(); }
-    ctx.fillStyle = t.sun; ctx.beginPath(); ctx.arc(sunX, sunY, R, 0, 7); ctx.fill();
+    ctx.fillStyle = rgba(sun, 0.16); for (const m of [1.75, 1.35]) { ctx.beginPath(); ctx.arc(sunX, sunY, R * (m + pulse * 0.07), 0, 7); ctx.fill(); }
+    ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(sunX, sunY, R, 0, 7); ctx.fill();
     // floating squares
-    ctx.lineWidth = 3 * this.dpr; ctx.strokeStyle = rgba(t.sun, 0.42); ctx.fillStyle = rgba(t.sun, 0.12);
+    ctx.lineWidth = 3 * this.dpr; ctx.strokeStyle = rgba(sun, 0.42); ctx.fillStyle = rgba(sun, 0.12);
     const span = 9 * 173 * this.dpr;
     for (const f of S.floaters) {
       const x = (((f.x * this.dpr - scroll * unit * 0.1) % span) + span) % span - 60 * this.dpr, r = f.r * this.dpr * (1 + pulse * 0.12);
@@ -108,18 +136,26 @@ class Renderer {
       ctx.save(); ctx.translate(x, f.y * h); ctx.rotate(calmMotion.matches ? f.x : time * f.spin + f.x); ctx.fillRect(-r / 2, -r / 2, r, r); ctx.strokeRect(-r / 2, -r / 2, r, r); ctx.restore();
     }
     // land
-    for (const [img, px, py, size] of S.layers) {
+    for (let i = 0; i < S.layers.length; i++) {
+      const [img, px, py, size] = S.layers[i];
       const H = Math.min(h * 0.62, 460 * this.dpr) * size, W = H * img.width / img.height, y = horizon - H - this.camY * unit * -py + 2;
-      let x = -(((scroll * unit * px) % W) + W) % W;
-      for (; x < w; x += W - 1) ctx.drawImage(img, x, y, W, H);
-      if (y + H < horizon) { ctx.fillStyle = t.hills[2]; ctx.fillRect(0, y + H - 1, w, horizon - y - H + 2); }
+      for (const l of looks) {
+        ctx.globalAlpha = l.k;
+        for (let x = -(((scroll * unit * px) % W) + W) % W; x < w; x += W - 1) ctx.drawImage(l.layers[i][0], x, y, W, H);
+        if (y + H < horizon) { ctx.fillStyle = l.t.hills[2]; ctx.fillRect(0, y + H - 1, w, horizon - y - H + 2); }
+      }
+      ctx.globalAlpha = 1;
     }
-    if (pulse > 0.02) { ctx.globalAlpha = pulse * 0.1; ctx.fillStyle = t.sun; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
+    if (pulse > 0.02) { ctx.globalAlpha = pulse * 0.1; ctx.fillStyle = sun; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
   }
 
   ground(scroll = 0) {
-    const { ctx, w, h, s, theme: t } = this, y = this.sy(0);
-    if (y > h) return;
+    if (this.sy(0) > this.h) return;
+    for (const l of this.looks()) { this.ctx.globalAlpha = l.k; this.paintGround(l.t, scroll); }
+    this.ctx.globalAlpha = 1;
+  }
+  paintGround(t, scroll) {
+    const { ctx, w, h, s } = this, y = this.sy(0);
     const g = ctx.createLinearGradient(0, y, 0, y + s * 3.4);
     g.addColorStop(0, t.ground[0]); g.addColorStop(1, t.ground[1]);
     ctx.fillStyle = g; ctx.fillRect(0, y, w, h - y);
@@ -144,16 +180,19 @@ class Renderer {
    * so that neighbouring blocks join into one shape. */
   static index(objects) {
     const at = new Map(objects.filter(o => !TYPES[o.t].back).map(o => [o.x + ',' + o.y, o])), cols = new Map();
+    cols.movers = [];   // drawn wherever their movement has taken them
     cols.pits = pitSpans(objects);
     // screen directions clockwise from up: up, right, down, left
     const dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
     objects.forEach(o => {
       let m = 255;   // bits 1-8: open sides (up, right, down, left); 16-128: open diagonals (up-right, down-right, down-left, up-left)
-      if (o.t === 'block') { m = 0; dirs.forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy)); if (!n || n.t !== 'block') m |= 1 << i; });
-        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { if (at.get((o.x + dx) + ',' + (o.y + dy))?.t !== 'block') m |= 16 << i; }); }
-      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy)); if (n && n.t === 'slab' && n.r === o.r) m &= ~(1 << i); }
-      if (!cols.has(o.x)) cols.set(o.x, []);
-      cols.get(o.x).push({ o, m });
+      if (o.t === 'block') { m = 0; dirs.forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy)); if (!n || n.t !== 'block' || n.m !== o.m) m |= 1 << i; });
+        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy)); if (n?.t !== 'block' || n.m !== o.m) m |= 16 << i; }); }
+      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy)); if (n && n.t === 'slab' && n.r === o.r && n.m === o.m) m &= ~(1 << i); }
+      if (motion(o.m)) { if (TYPES[o.t].kind !== 'pit') { cols.movers.push({ o, m }); return; } }
+      const x = Math.floor(o.x);
+      if (!cols.has(x)) cols.set(x, []);
+      cols.get(x).push({ o, m });
     });
     return cols;
   }
@@ -225,14 +264,25 @@ class Renderer {
       const f = g.createLinearGradient(0, s * 0.8, 0, s); f.addColorStop(0, hi); f.addColorStop(0.35, mid); f.addColorStop(1, lo);
       cap(0, INK); cap(0.035, '#fff'); cap(0.075, f);
     } else if (t === 'chain') {
-      // one link seen from the front and one from the side; they reach into the next square and join up
-      const metal = mix(th.block[0], th.edge, 0.42), dark = mix(th.block[1], INK, 0.6);
-      g.lineCap = 'round';
-      for (const [c, w] of [[dark, 0.17], [metal, 0.085]]) {
-        g.strokeStyle = c; g.lineWidth = s * w;
-        g.beginPath(); g.moveTo(s / 2, s * 0.56); g.lineTo(s / 2, s * 0.94); g.stroke();
-        g.beginPath(); g.ellipse(s / 2, s * 0.25, s * 0.13, s * 0.25, 0, 0, 7); g.stroke();
-      }
+      // a link seen from the front, threaded by links seen from the side; they reach into the next square and join up
+      const metal = mix(th.block[0], th.edge, 0.5), dark = mix(th.block[1], INK, 0.65), shine = mix(metal, '#ffffff', 0.75), dim = mix(metal, th.block[1], 0.6);
+      const ring = () => { g.beginPath(); g.roundRect(s * 0.33, -s * 0.075, s * 0.34, s * 0.65, s * 0.17); };
+      ring(); g.lineWidth = s * 0.19; g.strokeStyle = dark; g.stroke();
+      const f = g.createLinearGradient(s * 0.27, 0, s * 0.73, s * 0.4); f.addColorStop(0, shine); f.addColorStop(0.35, metal); f.addColorStop(1, dim);
+      ring(); g.lineWidth = s * 0.125; g.strokeStyle = f; g.stroke();
+      g.lineCap = 'round'; g.lineWidth = s * 0.03;
+      g.strokeStyle = rgba('#ffffff', 0.85); g.beginPath(); g.moveTo(s * 0.305, s * 0.13); g.lineTo(s * 0.305, s * 0.33); g.stroke();      // light along the left
+      g.strokeStyle = rgba(INK, 0.45); g.beginPath(); g.moveTo(s * 0.705, s * 0.1); g.lineTo(s * 0.705, s * 0.38); g.stroke();             // shade along the right
+      g.lineCap = 'butt'; g.lineWidth = s * 0.025; g.strokeStyle = rgba(INK, 0.6); for (const y of [0.225, 0.275]) { g.beginPath(); g.moveTo(s * 0.608, y * s); g.lineTo(s * 0.732, y * s); g.stroke(); }   // where it was welded shut
+      const side = y => {
+        g.fillStyle = dark; g.beginPath(); g.roundRect(s * 0.4, y * s, s * 0.2, s * 0.7, s * 0.1); g.fill();
+        const e = g.createLinearGradient(s * 0.43, 0, s * 0.57, 0); e.addColorStop(0, shine); e.addColorStop(0.4, metal); e.addColorStop(1, dim);
+        g.fillStyle = e; g.beginPath(); g.roundRect(s * 0.433, (y + 0.033) * s, s * 0.134, s * 0.634, s * 0.067); g.fill();
+        g.fillStyle = rgba('#ffffff', 0.8); g.beginPath(); g.roundRect(s * 0.455, (y + 0.12) * s, s * 0.028, s * 0.36, s * 0.014); g.fill();
+        g.fillStyle = rgba(INK, 0.35); for (const q of [0.06, 0.6]) { g.beginPath(); g.ellipse(s / 2, (y + q + 0.02) * s, s * 0.05, s * 0.022, 0, 0, 7); g.fill(); }   // worn where links rub
+      };
+      side(0.4);
+      g.save(); g.beginPath(); g.rect(0, -s * 0.02, s, s * 0.2); g.clip(); side(-0.6); g.restore();   // the end of the link above
     } else if (t === 'light') {
       const metal = mix(th.block[0], th.edge, 0.42), dark = mix(th.block[1], INK, 0.6);
       g.lineCap = 'butt';
@@ -265,6 +315,16 @@ class Renderer {
         const inward = r === 2; g.beginPath(); g.arc(0, 0, s * (inward ? 0.05 : 0.09), 0, 7); g.stroke();
         for (let i = 0; i < 4; i++) { g.save(); g.rotate(i * Math.PI / 2 + Math.PI / 4); inward ? arrow(0.4, 0.17) : arrow(0.19, 0.4); g.restore(); }
       } else { g.rotate(Math.PI / 4); g.lineWidth = s * 0.1; g.beginPath(); g.moveTo(-s * 0.2, -s * 0.25); g.lineTo(-s * 0.2, s * 0.25); g.stroke(); g.lineWidth = s * 0.08; arrow(-0.03, 0.34); }
+    } else if (t === 'color' || t === 'lens') {
+      const f = g.createLinearGradient(0, 0, s, s), lens = t === 'lens'; (lens ? ['#6b5bff', '#1d0b4a'] : ['#ff3d7f', '#ffd23a', '#2be8bb', '#3d7bff']).forEach((c, i, a) => f.addColorStop(i / (a.length - 1), c));
+      g.fillStyle = INK; g.beginPath(); g.roundRect(s * 0.03, s * 0.03, s * 0.94, s * 0.94, s * 0.22); g.fill();
+      g.fillStyle = f; g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.fill();
+      if (lens) {   // darkness with a hole, and a clock hand for the slow motion
+        if (r === 2) { g.translate(s, s); g.rotate(Math.PI); }
+        g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.arc(s / 2, s / 2, s * (r === 2 ? 0.33 : 0.25), 0, Math.PI * 2, true); g.fillStyle = rgba('#0b0214', 0.75); g.fill();
+        g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s * 0.06; g.beginPath(); g.arc(s / 2, s / 2, s * (r === 2 ? 0.33 : 0.25), 0, 7); g.stroke();
+        g.beginPath(); g.moveTo(s / 2, s * 0.37); g.lineTo(s / 2, s / 2); g.lineTo(s * 0.6, s * 0.56); g.stroke();
+      } else this.paintDrop(g, s, '7a2bff');
     } else if (t === 'start') {
       g.strokeStyle = '#fff'; g.lineWidth = lw; g.setLineDash([s * 0.16, s * 0.1]); g.fillStyle = rgba('#3df5c4', 0.45);
       g.beginPath(); g.roundRect(lw, lw, s - lw * 2, s - lw * 2, s * 0.18); g.fill(); g.stroke();
@@ -272,6 +332,9 @@ class Renderer {
     }
     return c;
   }
+
+  /* The dot on a colour trigger that shows its colour. */
+  paintDrop(g, s, c) { g.beginPath(); g.arc(s / 2, s / 2, s * 0.25, 0, 7); g.fillStyle = '#' + c; g.fill(); g.lineWidth = s * 0.07; g.strokeStyle = '#fff'; g.stroke(); }
 
   /* One square of ground spikes: light coloured ones behind, black ones in front. `v` picks one of
    * three patterns. Every spike starts and ends inside the square, so rows can stop anywhere. */
@@ -292,15 +355,36 @@ class Renderer {
     for (const [c, w] of [[INK, 0.2], ['#fff', 0.09]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(x, s * 0.08); g.lineTo(x, s * 0.92); g.moveTo(x, s * 0.26); g.lineTo(x + d * s * 0.42, s * 0.26); g.moveTo(x + d * s * 0.27, s * 0.12); g.lineTo(x + d * s * 0.42, s * 0.26); g.lineTo(x + d * s * 0.27, s * 0.4); g.stroke(); }
   }
   /* Fill the rows of ground spikes. With `enter` they grow out of the floor at the right edge. */
-  pits(spans, enter, hide) {
-    const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1);
+  pits(spans, enter, hide, at) {
+    const { ctx, s } = this;
     for (const p of spans) {
-      const Y = this.sy(p.y);
+      const mv = at == null ? null : motion(p.m), q = mv ? motionShare(mv, at) : 0, dx = mv ? mv.dx * q : 0, dy = mv ? mv.dy * q : 0, a = Math.max(0, Math.floor(this.x0 - dx) - 1), b = Math.ceil(this.x1 - dx);
+      const Y = this.sy(p.y + dy);
       if (Y < -s || Y > this.h + s * 2 || (hide && p.keys.some(k => hide.has(k)))) continue;
+      const under = this.sink(p.y + dy);
       for (let x = Math.max(a, p.x0); x <= Math.min(b, p.x1); x++) {
-        const k = enter && !calmMotion.matches ? clamp((this.x1 - x) / 1.4, 0, 1) : 1, c = this.sprite('pit', p.r, x % 3);
-        if (k > 0) ctx.drawImage(c, s / 2, s / 2, s, s, this.sx(x), p.r ? Y - s : Y - s * k, s, s * k);
+        const k = enter && !calmMotion.matches ? clamp((this.x1 - x - dx) / 1.4, 0, 1) : 1, c = this.sprite('pit', p.r, x % 3);
+        if (k > 0) ctx.drawImage(c, s / 2, s / 2, s, s, this.sx(x + dx), p.r ? Y - s : Y - s * k, s, s * k);
       }
+      if (under) ctx.restore();
+    }
+  }
+  /* Something that has moved below the ground's surface is hidden there. True: call ctx.restore() after drawing it. */
+  sink(y) {
+    if (y >= -0.001) return false;
+    const c = this.ctx; c.save(); c.beginPath(); c.rect(0, 0, this.w, Math.max(0, this.sy(0))); c.clip(); return true;
+  }
+  /* A lens: all is dark but a circle around the cube. k: 0 open to 1 closed in, size: its radius then, in
+   * blocks, shut: 0 to 1, the last of it closing. */
+  lens(cx, cy, k, size, shut, time) {
+    const { ctx, w: W, h: H, s } = this, X = this.sx(cx), Y = this.sy(cy), far = Math.hypot(Math.max(X, W - X), Math.max(Y, H - Y));
+    const R = (far * (1 - k) + size * s * k) * (1 - shut) ** 2 * (calmMotion.matches ? 1 : 1 + Math.sin(time * 2.2) * 0.012 * k), soft = Math.max(1, Math.min(R * 0.4, s * 1.4));
+    const f = ctx.createRadialGradient(X, Y, Math.max(0, R - soft), X, Y, R + 1);
+    f.addColorStop(0, 'rgba(11,2,20,0)'); f.addColorStop(0.7, `rgba(11,2,20,${0.35 * k})`); f.addColorStop(1, `rgba(11,2,20,${Math.min(1, 0.55 + k)})`);
+    ctx.fillStyle = f; ctx.fillRect(0, 0, W, H);
+    if (R > 2 && k > 0.02) {   // light caught on the edge of the glass
+      ctx.lineWidth = Math.max(1.5, s * 0.07) * Math.min(1, k * 2); ctx.strokeStyle = rgba(this.theme.sun, 0.55 * k); ctx.beginPath(); ctx.arc(X, Y, Math.max(0, R - ctx.lineWidth), 0, 7); ctx.stroke();
+      ctx.lineCap = 'round'; ctx.strokeStyle = rgba('#ffffff', 0.9 * k); if (R > s * 0.5) for (const a of [3.6, 0.5]) { ctx.beginPath(); ctx.arc(X, Y, R - s * 0.22, a, a + 0.75); ctx.stroke(); }
     }
   }
   /* The effects of triggers. Each has a bright edge that travels, and what it has passed lights up, then fades.
@@ -421,28 +505,36 @@ class Renderer {
     g.restore();
   }
 
-  /* opts: used (Set of object keys), pulse, time, enter (objects pop in at the right edge), hide (Set) */
-  objects(cols, { used, pulse = 0, time = 0, enter = false, hide, markers = false } = {}) {
+  /* opts: used (Set of object keys), pulse, time, enter (objects pop in at the right edge), hide (Set),
+   * at: the cube's x, which decides where moving pieces are (null: everything where it was built) */
+  objects(cols, { used, pulse = 0, time = 0, enter = false, hide, markers = false, at = null } = {}) {
     const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1) + 1;
     // back to front: decorations and ground spikes, then orbs, spikes and so on, then blocks, then the editor's markers
     const depth = o => ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, solid: 2 }[TYPES[o.t].kind] ?? 1;
-    for (const pass of markers ? [0, 1, 2, 3] : [0, 1, 2]) for (let x = a; x <= b; x++) {
-      if (pass === 1 && x === a) this.pits(cols.pits, enter, hide);
-      const col = cols.get(x);
+    const moved = [];
+    for (const q of cols.movers) {
+      const mv = motion(q.o.m), k = at == null ? 0 : motionShare(mv, at), x = q.o.x + mv.dx * k, y = q.o.y + mv.dy * k;
+      if (x > a - 2 && x < b + 1) moved.push({ o: { ...q.o, x, y }, m: q.m, key: placeOf(q.o) });
+    }
+    for (const pass of markers ? [0, 1, 2, 3] : [0, 1, 2]) for (let x = a; x <= b + 1; x++) {
+      if (pass === 1 && x === a) this.pits(cols.pits, enter, hide, at);
+      const col = x > b ? moved : cols.get(x);   // the moving ones come last, in front
       if (!col) continue;
-      let size = 1;
-      if (enter && !calmMotion.matches) size = 0.55 + 0.45 * clamp((this.x1 - x) / 1.4, 0, 1);
-      for (const { o, m } of col) {
+      for (const { o, m, key = placeOf(o) } of col) {
+        const size = enter && !calmMotion.matches ? 0.55 + 0.45 * clamp((this.x1 - o.x) / 1.4, 0, 1) : 1;
         const orb = TYPES[o.t].kind === 'orb';
         if (depth(o) !== pass) continue;
-        const key = placeOf(o);
         if (hide && hide.has(key)) continue;
         const spent = orb && used && used.has(key), k = size * (orb && !spent ? 1 + pulse * 0.1 : 1), k2 = k;
         const X = this.sx(o.x) + s / 2, Y = this.sy(o.y) - s / 2;
         if (Y < -s * 2.5 || Y > this.h + s * 2.5) continue;
         if (spent) ctx.globalAlpha = 0.3;
         if (TYPES[o.t].kind === 'pit') { const c = this.tagSprite(o.t); ctx.drawImage(c, this.sx(o.x), this.sy(o.y + 1)); continue; }
+        const under = this.sink(o.y);
         this.stamp(o.t, o.r, m, o.x, o.y, k2);
+        if (under) { ctx.restore(); if (o.y < -0.6) { ctx.globalAlpha = 1; continue; } }
+        if (o.t === 'color') { ctx.save(); ctx.translate(X - s / 2, Y - s / 2); this.paintDrop(ctx, s, o.c); ctx.restore(); }
+        if (markers && o.m) { ctx.fillStyle = '#2be8bb'; ctx.strokeStyle = INK; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.moveTo(X + s * 0.26, Y - s * 0.46); ctx.lineTo(X + s * 0.46, Y - s * 0.31); ctx.lineTo(X + s * 0.26, Y - s * 0.16); ctx.closePath(); ctx.fill(); ctx.stroke(); }   // it has a movement
         if (o.t === 'light' && !calmMotion.matches) {   // swells with the music
           const [dx, dy] = [[0, -0.2], [0.2, 0], [0, 0.2], [-0.2, 0]][o.r], R = s * (0.2 + pulse * 0.32);
           ctx.fillStyle = rgba(this.theme.sun, 0.25 + pulse * 0.3); ctx.beginPath(); ctx.arc(X + dx * s, Y + dy * s, R, 0, 7); ctx.fill();
@@ -528,7 +620,7 @@ class Renderer {
   }
   /* The floor and ceiling of a gamemode's space. `open` runs from 0 to 1 as they slide in. */
   room(floor, ceil, open) {
-    const { ctx, w, h, s, theme: t } = this, slab = (y, dir) => {
+    const { ctx, w, h, s } = this, looks = this.looks(), t = { edge: this.blend(looks, l => l.edge), ground: [0, 1].map(i => this.blend(looks, l => l.ground[i])) }, slab = (y, dir) => {
       const Y = this.sy(y), g = ctx.createLinearGradient(0, Y, 0, Y + dir * s * 3);
       g.addColorStop(0, t.ground[0]); g.addColorStop(1, t.ground[1]); ctx.fillStyle = g;
       ctx.fillRect(0, dir > 0 ? Y : 0, w, dir > 0 ? Math.max(0, h - Y) : Math.max(0, Y));
@@ -574,8 +666,9 @@ class Renderer {
   }
 
   /* Small still pictures for buttons and cards. */
-  icon(canvas, t, r = 0) {
+  icon(canvas, t, r = 0, props) {
     const d = this.dpr, px = canvas.clientWidth || 44, s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
+    if (t === 'color' && props) { const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, s / 2, s / 2); this.paintDrop(g, s, props.c); }
     canvas.width = canvas.height = Math.round(px * d);
     canvas.getContext('2d').drawImage(pic, (canvas.width - pic.width) / 2, (canvas.height - pic.height) / 2);
   }

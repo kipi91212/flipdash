@@ -20,14 +20,17 @@ const App = {
   show(name) {
     if (this.screen === 'online') this.onlineScroll = $('o-list').scrollTop;
     for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
-    this.screen = name;
-    if (['menu', 'select', 'mine', 'online'].includes(name)) { Play.stop(); Demo.start(name === 'menu'); }
+    this.screen = name; this.R.colours = [];
+    if (this.MENUS.includes(name)) { if (Play.run) Play.stop(); Demo.start(name === 'menu'); this.hum(); }
     if (name === 'menu') this.R.setTheme('sunburst');
     if (name === 'select') this.drawCards();
     if (name === 'mine') this.drawList();
     if (name === 'online') this.openOnline();
     if (name === 'edit') { Sound.stop(); Editor.dirty = true; Editor.paletteUi(); }
   },
+  MENUS: ['menu', 'select', 'mine', 'online'],
+  /* The menus share one tune, which goes on while you move between them. */
+  hum() { if (this.MENUS.includes(this.screen) && !document.hidden && Sound.run?.which !== 'menu') Sound.start('menu'); },
   toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => t.classList.remove('on'), 2600); },
   /* Open a dialog; `actions` maps a button's value to what it does. A missing or falsy result closes it. */
   dialog(id, actions = {}, onClose) {
@@ -176,18 +179,33 @@ const App = {
     });
   },
   testLevel() {
-    Editor.playMusic(false);
+    Editor.playMusic(false); Editor.commit();
     Editor.save();
     const level = Editor.level(), s = level.objects.find(o => o.t === 'start');
     Play.begin({ level, name: Editor.meta.name, where: 'test', id: Editor.id, start: s && { x: s.x, y: s.y } });
   },
   levelSettings() {
     Editor.playMusic(false);
+    Editor.commit();
     const m = Editor.meta, songs = $('l-song'), themes = $('l-themes'), listen = $('l-listen'); let playing = false;
     $('l-name').value = m.name; $('l-name').oninput = e => { m.name = e.target.value.trim() || 'Untitled'; Editor.changed(); };
-    songs.textContent = ''; SONGS.forEach((s, i) => songs.append(new Option(s.name, i))); songs.value = m.song;
-    const hear = on => { playing = on; listen.textContent = on ? 'Stop' : 'Listen'; on ? Sound.start(m.song) : Sound.stop(); };
-    songs.onchange = () => { m.song = +songs.value; Editor.changed(); if (playing) hear(true); };
+    let own = m.song?.id ? m.song : null;   // an uploaded song stays in the list while this is open
+    const fill = () => { songs.textContent = ''; SONGS.forEach((s, i) => songs.append(new Option(s.name, i))); if (own) songs.append(new Option(Songs.name(own), 'own')); songs.value = m.song?.id ? 'own' : m.song; $('l-marks').hidden = !m.song?.id; };
+    const hear = async on => {
+      playing = on; listen.textContent = on ? 'Stop' : 'Listen'; if (!on) return Sound.stop();
+      if (!Songs.ready(m.song)) { listen.textContent = 'Loading'; try { await Songs.load(m.song.id); fill(); } catch (e) { this.toast(e.message); if (playing) hear(false); return; } if (!playing || !$('d-level').open) return; listen.textContent = 'Stop'; }
+      Sound.start(m.song);
+    };
+    const choose = song => { m.song = song; if (song?.id) own = song; Editor.changed(); fill(); };
+    fill(); if (own && !Songs.known.has(own.id)) Songs.load(own.id).then(fill, () => {});
+    songs.onchange = () => { choose(songs.value === 'own' ? own : +songs.value); if (playing) hear(true); };
+    $('l-more').hidden = !Online.ready;
+    $('l-more').onclick = () => { hear(false); SongList.open(choose); };
+    $('l-marks').onclick = async () => {
+      hear(false); const b = $('l-marks'); b.disabled = true;
+      try { await Songs.load(m.song.id); BeatBox.open({ id: m.song.id, beats: m.song.beats, done: beats => choose({ id: m.song.id, beats }) }); } catch (e) { this.toast(e.message); }
+      b.disabled = false;
+    };
     $('l-beats').checked = Store.settings.beats !== false; $('l-beats').onchange = e => { Store.settings.beats = e.target.checked; Store.keep('settings'); Editor.dirty = true; };
     listen.onclick = () => hear(!playing); hear(false);
     themes.textContent = '';
@@ -280,8 +298,18 @@ function frameWorld(R, runX, camY, endX, startX) {
 
 /* ---------- A level being played ---------- */
 const Play = {
-  run: null, job: null, paused: false,
-  begin(job) {
+  run: null, job: null, paused: false, asking: 0,
+  /* An uploaded song may have to be downloaded before the level can start. */
+  async begin(job) {
+    const song = job.level.song;
+    if (!Songs.ready(song) && !job.quiet) {
+      const turn = ++this.asking, from = App.screen, note = $('d-wait').querySelector('.stat'), left = () => turn !== this.asking || App.screen !== from;
+      const say = p => { note.textContent = p > 0 ? `${Math.round(p * 100)}%` : 'It is kept in this browser, so next time is quicker.'; }; say(0);
+      App.dialog('d-wait', {}, v => { if (left() || v === 'ready') return; this.asking++; if (v === 'quiet') this.begin({ ...job, quiet: true }); });
+      try { await Songs.load(song.id, p => { if (!left()) say(p); }); } catch (e) { if (!left()) App.toast(e.message + ' Playing without music.'); }
+      if (left()) return;
+      this.asking++; $('d-wait').close('ready');
+    }
     this.job = job; this.attempt = 0; this.jumps = 0; this.paused = false; this.trace = [];
     this.cols = Renderer.index(job.level.objects);
     App.R.setTheme(job.level.theme);
@@ -296,10 +324,13 @@ const Play = {
     if (!first && App.held.right) c.press('right');
     this.run = new Run(level, { start, flipJump: Store.settings.ceilingJump, on: (e, ...a) => this.event(e, ...a) });
     this.used = new Set(); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = 0; this.shown = null; this.waves = []; this.glide = 0; this.spark = 0;
-    this.saved = false; $('flash').style.opacity = 0;
+    this.saved = this.told = false; $('flash').style.opacity = 0;
+    this.lens = lensAt(this.run.lenses, this.run.x); this.zoom(1);
     Sound.start(level.song, this.run.startX / PHYS.speed);
   },
-  stop() { this.run = null; this.job = null; Sound.stop(); Swipe.clear(); App.controls.reset(); },
+  /* The picture comes closer to the cube at (x, y) on the page. The canvas is stretched, so nothing has to be redrawn larger. */
+  zoom(k, x, y) { const v = $('view').style; if (k <= 1.001) { v.transform = ''; return; } v.transformOrigin = `${x}px ${y}px`; v.transform = `scale(${k})`; },
+  stop() { this.run = null; this.job = null; this.zoom(1); Sound.stop(); Swipe.clear(); App.controls.reset(); },
 
   spray(n, x, y, color, power, up = 0) {
     for (let i = 0; i < n && this.parts.length < 240; i++) { const a = Math.random() * 6.3, v = power * (0.3 + Math.random()); this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v + up, size: 0.12 + Math.random() * 0.2, life: 0.35 + Math.random() * 0.45, max: 0.8, spin: 14 * (Math.random() - 0.5), color, fall: 14 }); }
@@ -330,7 +361,7 @@ const Play = {
     if (e === 'pulse' && this.waves.length < 6) this.waves.push({ kind: a.t, r: a.r, t: 0, wash: !this.waves.some(w => w.wash && w.t < 0.34) });
     if (e === 'orb') {
       const color = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[a.t];
-      this.jumps++; this.used.add(a.x + ',' + a.y); this.trailOn = true; this.trailColor = color; this.squash = -0.18;
+      this.jumps++; this.used.add(a.key); this.trailOn = true; this.trailColor = color; this.squash = -0.18;
       this.ring(a.x + 0.5, a.y + 0.5, 1.9, color); this.ring(a.x + 0.5, a.y + 0.5, 1.2, '#ffffff', 0.3); this.spray(12, a.x + 0.5, a.y + 0.5, color, 6); Sound.fx(a.t);
       if (a.t === 'dash') {   // a burst thrown backwards as the dash begins
         this.ring(a.x + 0.5, a.y + 0.5, 3, color, 0.5);
@@ -353,6 +384,9 @@ const Play = {
   update(dt) {
     const run = this.run;
     if (!run || this.paused) return;
+    const was = this.lens.k; this.lens = lensAt(run.lenses, run.x);
+    if (run.state === 'run') { if (!was && this.lens.k) Sound.fx('lens'); Sound.setRate(this.lens.rate); }
+    const real = dt; if (run.state !== 'dead') dt *= this.lens.rate;   // slow motion
     if (run.state === 'run') {
       this.acc += dt;
       while (this.acc >= PHYS.step && run.state === 'run') {
@@ -372,9 +406,9 @@ const Play = {
       this.dust += dt;
       if (run.grounded && this.dust > 0.045) { this.dust = 0; this.parts.push({ x: run.x + 0.1, y: run.grav > 0 ? run.y + 0.08 : run.y + 0.92, vx: 1 + Math.random() * 2, vy: run.grav * (0.6 + Math.random() * 2), size: 0.1 + Math.random() * 0.1, life: 0.32, max: 0.4, spin: 8, color: App.R.theme.edge, fall: 0 }); }
     } else {
-      this.after += dt;
+      this.after += real;
       if (run.state === 'dead' && this.after > 0.75) { if (this.job.where === 'test') Editor.trace = this.path; this.restart(); return; }
-      if (run.state === 'won') { run.px = run.x += PHYS.speed * dt * 0.6; if (this.after > 1.1 && !App.dialogOpen()) this.won(); }
+      if (run.state === 'won') { run.px = run.x += PHYS.speed * dt * 0.6; if (this.after > (this.lens.k > 0.5 ? 1.9 : 1.1) && !this.told && !App.dialogOpen()) { this.told = true; this.won(); } }
     }
     for (const p of this.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= p.fall * dt; }
     this.parts = this.parts.filter(p => p.life > 0);
@@ -394,20 +428,27 @@ const Play = {
     const run = this.run, R = App.R;
     if (!run) return;
     const k = clamp(this.acc / PHYS.step, 0, 1), x = run.px + (run.x - run.px) * k, y = run.py + (run.y - run.py) * k, ang = run.pangle + (run.angle - run.pangle) * k;
-    const f = frameWorld(R, x, this.camY, run.endX, run.startX), beat = run.time * SONGS[this.job.level.song % SONGS.length].bpm / 60, calm = calmMotion.matches, pulse = calm ? 0 : (1 - beat % 1) ** 2;
+    const f = frameWorld(R, x, this.camY, run.endX, run.startX), calm = calmMotion.matches, pulse = calm ? 0 : beatPulse(songBeats(this.job.level.song), run.time + run.startX / PHYS.speed) ** 2;
+    // a lens brings the cube to the middle of the screen
+    f.left += (R.cssW / 2 - (x - f.x + 0.5) * f.cell - f.left) * this.lens.k; f.base += (R.cssH / 2 + (y - f.y + 0.5) * f.cell - f.base) * this.lens.k;
     const sh = calm ? 0 : this.shake ** 2 * f.cell * 0.28;
     R.look(f.x, f.y, f.cell, f.left + (Math.random() - 0.5) * sh, f.base + (Math.random() - 0.5) * sh);
+    R.colours = coloursAt(run.colours, x);
     R.background(run.time, pulse); R.ground();
     if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2);
     for (const w of this.waves) R.wave(w, x + 0.5, y + 0.5);
     R.worldText('Attempt ' + this.attempt, run.startX + 5.5, 4.6, 0.75);
-    R.gate(run.endX, run.time, pulse);
+    const cinema = this.lens.k > 0.5;   // the ending is the circle closing on the cube, not the end wall
+    if (!cinema) R.gate(run.endX, run.time, pulse);
     R.trail(this.ribbon);
-    R.objects(this.cols, { used: this.used, pulse, time: run.time, enter: true });
+    R.objects(this.cols, { used: this.used, pulse, time: run.time, enter: true, at: x });
     if (run.state !== 'dead' && this.glide > 0) R.comet(x, y, this.glide, run.time);
-    if (run.state !== 'dead') R.cube(x, y, ang, this.squash, run.state === 'won' ? Math.max(0, 1 - this.after * 1.6) : 1, run.mode, run.grav < 0 && !['cube', 'ball', 'wave'].includes(run.mode));
+    if (run.state !== 'dead') R.cube(x, y, ang, this.squash, run.state === 'won' && !cinema ? Math.max(0, 1 - this.after * 1.6) : 1, run.mode, run.grav < 0 && !['cube', 'ball', 'wave'].includes(run.mode));
     R.particles(this.parts);
-    if (run.state === 'won') $('flash').style.opacity = calm ? 0 : clamp(this.after * 1.4 - 0.4, 0, 0.85);
+    const L = this.lens, shut = run.state === 'won' && L.k > 0.5 ? clamp((this.after - 0.3) / 1.2, 0, 1) : 0;   // the circle closes for good at the end
+    if (L.k > 0) R.lens(x + 0.5, y + 0.5, L.k, L.size, shut, run.time);
+    this.zoom(calm ? 1 : 1 + 0.35 * L.k, (R.ox + (x + 0.5) * R.s) / R.dpr, (R.oy - (y + 0.5) * R.s) / R.dpr);
+    if (run.state === 'won' && L.k <= 0.5) $('flash').style.opacity = calm ? 0 : clamp(this.after * 1.4 - 0.4, 0, 0.85);
   },
 
   /* ---------- Pause, win, leave ---------- */
@@ -459,29 +500,30 @@ const Demo = {
   },
   draw() {
     const R = App.R, r = this.run, f = frameWorld(R, r.x, 0), t = (this.shift + r.x) / PHYS.speed;
-    if (!this.on) { R.look(0, 0, f.cell, f.left, f.base); R.background(t, 0, t * 2); R.ground(t * 2 % 6); return; }
+    const beat = Sound.run?.which === 'menu' && Sound.music && !calmMotion.matches ? beatPulse({ bpm: MENU_SONG.bpm / 2, first: 0 }, Sound.position()) ** 2 : 0;   // the sun moves with the tune
+    if (!this.on) { R.look(0, 0, f.cell, f.left, f.base); R.background(t, beat, t * 2); R.ground(t * 2 % 6); return; }
     R.look(r.x, 0, f.cell, f.left, f.base);
-    R.background(t, 0, this.shift + r.x); R.ground(); R.objects(this.cols, { time: t }); R.cube(r.x, r.y, r.angle);
+    R.background(t, beat, this.shift + r.x); R.ground(); R.objects(this.cols, { time: t }); R.cube(r.x, r.y, r.angle);
   }
 };
 
 /* ---------- Main loop ---------- */
 let lastTime = 0;
 function loop(now) {
+  requestAnimationFrame(loop);   // first, so that one bad frame cannot stop the game
   const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000)); lastTime = now;
-  Sound.tick();
+  Sound.tick(); BeatBox.frame();
   if (App.screen === 'play') { Play.update(dt); if (App.screen === 'play') Play.draw(); }
   else if (App.screen === 'edit') Editor.frame();
   else { if (!calmMotion.matches) Demo.update(dt); Demo.draw(); }
-  requestAnimationFrame(loop);
 }
 
 /* ---------- Wiring ---------- */
 function wire() {
   const view = $('view'), click = (id, f) => { $(id).onclick = f; };
-  addEventListener('pointerdown', () => Sound.unlock(), true); addEventListener('keydown', () => Sound.unlock(), true);
-  addEventListener('pointerup', () => Sound.unlock(), true);
-  addEventListener('click', e => { if (e.target.closest?.('button') && App.screen !== 'edit') Sound.fx('tap'); });
+  const wake = () => { Sound.unlock(); if (!App.dialogOpen()) App.hum(); };
+  addEventListener('pointerdown', wake, true); addEventListener('keydown', wake, true); addEventListener('pointerup', wake, true);
+  addEventListener('click', e => { const b = e.target.closest?.('button'); if (b && !b.matches('#e-undo, #e-redo, #e-music, #tweak button, #selbar button, #m-kin, #m-off, #g-tap')) Sound.fx('tap'); });
 
   view.addEventListener('pointerdown', e => {
     if (App.screen === 'play') { if (e.pointerType !== 'mouse') Swipe.down(e); return; }
@@ -497,7 +539,7 @@ function wire() {
   const arrow = k => k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : k === 'ArrowRight' ? 'right' : null;
   addEventListener('keydown', e => {
     if (App.dialogOpen()) return;
-    const typing = /^(TEXTAREA|SELECT)$/.test(e.target.tagName) || (e.target.tagName === 'INPUT' && e.target.type === 'text');
+    const typing = /^(TEXTAREA|SELECT)$/.test(e.target.tagName) || (e.target.tagName === 'INPUT' && /^(text|number)$/.test(e.target.type));
     if (typing) return;
     if (App.screen === 'play') {
       const dir = arrow(e.key);
@@ -537,10 +579,20 @@ function wire() {
   const tweaks = { left: () => Editor.spin(-1), right: () => Editor.spin(1), trash: () => Editor.selection('trash'), w: () => Editor.step(0, 1), a: () => Editor.step(-1, 0), s: () => Editor.step(0, -1), d: () => Editor.step(1, 0) };
   for (const b of $('tweak').children) b.onclick = tweaks[b.dataset.do];
   const pos = $('e-pos'); pos.oninput = () => { Editor.scrubbing = true; Editor.view.x = +pos.value - 2; Editor.clampView(); Editor.scrubbing = false; };
+  // colours and movement of what is selected
+  for (const [i, k] of ['h', 's', 'v'].entries()) { const r = $('k-' + k); r.oninput = () => Editor.setHsv(i, i ? r.value / 100 : +r.value); r.onchange = () => Editor.commit(); }
+  for (const c of ['ff1f3d', 'ff6a1f', 'ffc21f', '8fe03a', '12b886', '14c8e8', '2f6bff', '7a2bff', 'c03bff', 'ff4fb0', 'a0522d', 'f2f2f7', '8a8a9a', '2b2b3a', '0a0a12']) {
+    const b = el('button'); b.type = 'button'; b.dataset.c = c; b.style.background = '#' + c; b.setAttribute('aria-label', 'Colour #' + c); b.onclick = () => { Editor.commit(); Editor.tune({ c }); }; $('swatches').append(b);
+  }
+  click('m-color', () => { $('picker').hidden = !$('picker').hidden; }); click('k-done', () => { $('picker').hidden = true; });
+  EASES.forEach(([name], i) => $('m-ease').append(new Option(name, i))); WARPS.forEach(([name], i) => $('m-warp').append(new Option(name, i))); LENSES.forEach(([name], i) => $('m-size').append(new Option(name, i)));
+  for (const [id, k] of [['m-ease', 'f'], ['m-warp', 'w'], ['m-size', 'z']]) $(id).onchange = e => { Editor.tune({ [k]: +e.target.value }); e.target.blur(); Sound.fx('select'); };
+  click('m-cont', () => Editor.tune({ c: motion(Editor.tuned().first.m).c ? 0 : 1 })); click('m-way', () => Editor.tune({ r: Editor.tuned().first.r & 2 ? 0 : 2 }));
+  click('m-kin', () => Editor.pickFamily()); click('m-off', () => Editor.dropMotion());
   click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave());
 
   addEventListener('resize', () => { App.R.resize(); Editor.dirty = true; if (App.screen === 'select') App.goCard(App.card, 'instant'); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); Editor.playMusic(false); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play') Sound.stop(0.05); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); Editor.playMusic(false); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play' || Sound.run?.which === 'menu') Sound.stop(0.05); } else App.hum(); });
   addEventListener('blur', () => { App.held.up = App.held.down = App.held.right = false; App.controls.release(0); App.controls.releaseRight(0); Swipe.clear(); Play.pause(); });
   addEventListener('pagehide', () => { if (Editor.saveTimer) Editor.save(); });
 }
