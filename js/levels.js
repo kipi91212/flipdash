@@ -1,9 +1,17 @@
-/* levels.js: the main levels behind the Play button.
- *
- * These three are PLACEHOLDERS. To put in your own:
- *   1. Build a level in the editor, then choose "Copy level code".
- *   2. Paste the code between the quotes after `code:` below.
- *   3. Change the name, blurb and difficulty (1 to 5), and delete `placeholder: true`.
+/* levels.js: the names of the difficulties, and the main levels behind the Play button. */
+
+/* Every difficulty, from easiest to hardest. Levels name one by its place in this list: 1 is Copper I. */
+const TIERS = [
+  { name: 'Copper I' }, { name: 'Copper II' }, { name: 'Copper III' },                                                                      // 1 to 3
+  { name: 'Iron I' }, { name: 'Iron II' }, { name: 'Iron III' },                                                                            // 4 to 6
+  { name: 'Gold I' }, { name: 'Gold II' }, { name: 'Gold III' },                                                                            // 7 to 9
+  { name: 'Diamond I', gem: true }, { name: 'Diamond II', gem: true }, { name: 'Diamond III', gem: true }, { name: 'Diamond IV', gem: true }, { name: 'Diamond V', gem: true }   // 10 to 14
+];
+
+/* The three main levels are PLACEHOLDERS. To put in your own:
+ *   1. Build a level in the editor and download it (or copy its code).
+ *   2. Paste the code between the quotes after `code:` below. It starts with FD1|.
+ *   3. Change the name, blurb and difficulty (1 to 14, see TIERS above), and delete `placeholder: true`.
  * To add a level, copy a whole { ... } entry and give it its own `id`. The id is what
  * a player's progress is saved under, so do not change it afterwards.
  */

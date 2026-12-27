@@ -59,9 +59,6 @@ header h2 { flex: 1; font-size: clamp(18px, 4.6vw, 30px); line-height: 1.1; colo
 #cards h3 { font-size: clamp(20px, min(5.4vw, 7.5vh), 38px); line-height: 1.05; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .tag { font: 500 13px Rubik, sans-serif; background: var(--mist); color: var(--plum); border-radius: 9px; padding: 5px 10px; }
 .level { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; color: var(--plum); }
-.pips { display: inline-flex; gap: 5px; }
-.pips i { width: 12px; height: 12px; border-radius: 3px; transform: rotate(45deg); background: #e2d2e6; }
-.pips i.on { background: var(--hot); }
 .best { height: 26px; border-radius: 13px; background: #e9dcec; position: relative; overflow: hidden; font-size: 14px; font-weight: 700; line-height: 26px; }
 .best i { position: absolute; inset: 0 auto 0 0; background: var(--mint); }
 .best span { position: relative; padding-left: 12px; }
@@ -106,7 +103,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 20px; border-radius: 
 @media not all and (any-pointer: coarse) { #tweak { display: none; } }
 #botbar { flex-wrap: wrap; gap: 6px 14px; padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
 #tools, #selbar { display: flex; gap: 4px; align-items: center; }
-#palette { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 3px; scrollbar-width: none; padding: 2px; }
+#palette { display: flex; flex-wrap: wrap; gap: 3px; scrollbar-width: none; padding: 2px; }
 .brush { flex: none; width: 45px; height: 46px; padding: 3px; border-radius: 13px; background: var(--plum); }
 .brush canvas { width: 100%; aspect-ratio: 1; display: block; pointer-events: none; }
 .brush[aria-pressed=true] { background: #fff; box-shadow: inset 0 0 0 3px var(--mint); }
@@ -148,7 +145,7 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
 
 @media (max-width: 560px) {
   #topbar { gap: 0; } #e-share, .name svg { display: none; }
-  #palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; flex-basis: 100%; } .brush { width: auto; height: 40px; padding: 1px 3px; border-radius: 11px; }
+  #palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .brush { width: auto; height: 40px; padding: 1px 3px; border-radius: 11px; }
   #cards .acts .btn { flex: 1 1 130px; }
   #mine header { flex-wrap: wrap; } #mine header h2 { flex: 1 1 calc(100% - 60px); } #mine header .btn { flex: 1 1 140px; }
   #cards .card { align-self: center; } .deck { gap: 6px; } .deck > .round { width: 40px; }
@@ -158,7 +155,7 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
 @media (max-height: 480px) and (min-width: 561px) {
   #cards .card { flex-direction: row; } #cards .pic { flex: 0 0 42%; height: auto; min-height: 200px; } #cards .info { flex: 1; align-content: center; padding-block: 12px 16px; }
   .acts { flex-wrap: nowrap; } .acts .btn { padding-inline: 12px; } #cards .acts .main { flex: 1 1 90px; }
-  #botbar { flex-wrap: nowrap; } #palette, #selbar { flex-basis: 0; } #palette { flex-wrap: nowrap; overflow-x: auto; } #botbar .tool span { display: none; }
+  #botbar { flex-wrap: nowrap; } #selbar { flex-basis: 0; } #palette { flex-wrap: nowrap; overflow-x: auto; } #botbar .tool span { display: none; }
   #scrub { padding-bottom: 0; } dialog { padding: 16px 22px; } dialog[open] { gap: 10px; }
   #menu { padding-bottom: 24vh; }
 }
@@ -168,7 +165,8 @@ textarea { resize: none; font: 14px/1.4 ui-monospace, Consolas, monospace; word-
 .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
 
 /* Editor: what the selected pieces can be adjusted with */
-#float { position: absolute; left: var(--l); top: 12px; right: calc(var(--r) + 56px); display: grid; gap: 8px; justify-items: start; max-height: calc(100% - 16px); }
+#float { position: absolute; left: var(--l); top: 12px; right: calc(var(--r) + 56px); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-height: calc(100% - 20px); }
+#float > * { flex: none; }
 #props { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 13px; border-radius: 13px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .chip svg { width: 20px; height: 20px; }
@@ -197,3 +195,38 @@ dialog .row > .btn { flex: 1; padding-inline: 10px; } dialog .row > label { flex
 #g-taps { display: grid; gap: 12px; } #g-tap { min-height: 64px; touch-action: none; } #g-tap.hit { background: var(--mint); }
 input[type=number] { width: 100%; min-height: 46px; padding: 10px 14px; border: 2px solid #cbb4d1; border-radius: 13px; background: #fff; font-size: 16px; font-weight: 400; user-select: text; -webkit-user-select: text; }
 @media (max-height: 480px) and (min-width: 561px) { #picker { width: min(420px, 100%); grid-template-columns: 1fr 1fr; } #swatches { grid-column: 1 / -1; grid-template-columns: repeat(15, 1fr); } #swatches button { height: 26px; } }
+
+/* Menu footer */
+#menu footer { position: absolute; left: var(--l); right: var(--r); bottom: var(--b); display: flex; justify-content: space-between; color: #fff; font-size: 14px; font-weight: 500; text-shadow: 0 0 5px var(--ink), 0 0 5px var(--ink), 0 1px 3px var(--ink); }
+
+/* Difficulties */
+.tiers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tier { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 8px; border-radius: 10px; font-size: 14px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.tier svg { width: 20px; height: 20px; stroke-width: 2; }
+.tier.copper { background: #ffd9c4; } .tier.copper svg { color: #c65f2e; }
+.tier.iron { background: #e6e9ee; } .tier.iron svg { color: #7d8794; }
+.tier.gold { background: #ffedb0; } .tier.gold svg { color: #d99500; }
+.tier.diamond { background: #c5f6f4; } .tier.diamond svg { color: #14a8b4; }
+.rate { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; } .rate select { width: auto; min-height: 38px; padding: 4px 8px; font-size: 14px; }
+
+/* Checkpoints on the progress bar */
+#meter span { display: block; height: 100%; overflow: hidden; border-radius: 4px; }
+#meter b { position: absolute; top: -4px; bottom: -4px; width: 6px; margin-left: -3px; border-radius: 3px; background: #fff; border: 1px solid var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+#meter b.on { background: var(--mint); }
+
+/* The editor's piece tabs, effect list and wave path maker */
+#pieces { flex: 1 1 320px; display: grid; gap: 5px; }
+#tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+#tabs button { flex: none; height: 32px; padding: 0 12px; border-radius: 10px; background: none; color: #fff; font-size: 14px; font-weight: 500; }
+#tabs button[aria-pressed=true] { background: var(--mint); color: var(--ink); font-weight: 700; }
+#e-wave[aria-pressed=true] { background: var(--mint); color: var(--ink); }
+#fx { width: min(310px, 100%); padding: 10px 16px 14px; border-radius: 20px; background: var(--paper); overflow-y: auto; pointer-events: auto; box-shadow: 0 6px 0 var(--ink); touch-action: pan-y; overscroll-behavior: contain; }
+#float > #fx, #float > #picker { flex: 0 1 auto; min-height: 0; }
+#fx .check { min-height: 38px; font-size: 15px; font-weight: 500; }
+#fx .more { display: flex; align-items: center; gap: 10px; padding: 0 0 8px 32px; }
+#fx .more input[type=range] { flex: 1; } #fx output { min-width: 48px; text-align: right; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#fx select { min-height: 40px; padding: 6px 8px; font-size: 14px; } #fx input[type=color] { width: 64px; height: 36px; padding: 2px; border: 2px solid #cbb4d1; border-radius: 10px; background: #fff; cursor: pointer; }
+#fx small { display: block; padding-top: 6px; font-size: 13px; line-height: 1.4; color: var(--plum); }
+@media (max-width: 560px) { #fx { max-height: 36vh; } #pieces { flex-basis: 100%; } #tabs button { flex: 1; padding: 0 4px; } }
+@media (max-height: 480px) and (min-width: 561px) { #pieces { flex-basis: 0; } #tabs button { height: 26px; font-size: 13px; } #pieces { gap: 1px; } #zoom { gap: 5px; padding-top: 6px; min-height: 0; } #zoom > .round { width: 42px; height: 38px; } #float { top: 6px; } #fx .check { min-height: 32px; } }
+@media (hover: hover) { #tabs button:not([aria-pressed=true]):hover { background: var(--plum); } }

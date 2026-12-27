@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Flipdash</title>
-<meta name="claude:search" content="Flipdash is a side-scrolling rhythm platformer in the style of Geometry Dash. A smiling mint cube runs by itself past blocks, spikes and gravity orbs; you swipe up or press the up arrow to jump, use yellow and blue orbs to boost or flip gravity, and hold right on green orbs to dash. Pads, ground spikes, chains and pulse effects fill the levels, and portals switch between seven vehicles. It has main levels and an editor with playtesting, undo and levels you can download and share.">
+<meta name="claude:search" content="Flipdash is a side-scrolling rhythm platformer in the style of Geometry Dash. A smiling mint cube runs by itself past blocks, spikes and gravity orbs; you swipe up or press the up arrow to jump, use yellow and blue orbs to boost or flip gravity, and hold right on green orbs to dash. Pads, ground spikes, chains and pulse effects fill the levels, and portals switch between seven vehicles, sizes and speeds. There are slopes and checkpoints too. It has main levels and an editor with playtesting, undo and levels you can download and share.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&family=Unbounded:wght@700;800&display=swap">
@@ -36,6 +36,9 @@
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M12 16V5M7 9.500l5-5 5 5M4.500 20h15"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></symbol>
   <symbol id="i-path" viewBox="0 0 24 24"><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M12 12l8-8M13.500 4H20v6.500"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 9l5-5 7 7 6-6M3 20l5-5 7 7 6-6"/></symbol>
+  <symbol id="i-ingot" viewBox="0 0 24 24"><path d="M7 7.500h10l4 10H3z" fill="currentColor"/><path d="M8.500 7.500l-1.500 5h10l-1.500-5" stroke="rgba(255,255,255,.65)" stroke-width="1.800"/></symbol>
+  <symbol id="i-gem" viewBox="0 0 24 24"><path d="M7 4.500h10l4.500 5.500L12 21 2.500 10z" fill="currentColor"/><path d="M3.500 10h17M9 10l3 9.500L15 10l-3-5z" stroke="rgba(255,255,255,.75)" stroke-width="1.600"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
 </svg>
@@ -51,6 +54,7 @@
     <button id="btn-editor" class="tile"><svg><use href="#i-build"/></svg><span>Editor</span></button>
   </nav>
   <button id="btn-online" class="btn"><svg><use href="#i-globe"/></svg>Online levels</button>
+  <footer><span>v1.0.5</span><span>made by claude</span></footer>
 </section>
 
 <section id="select" class="screen" hidden>
@@ -87,23 +91,22 @@
   </div>
   <label id="scrub"><span class="sr">Position in level</span><input id="e-pos" type="range" min="0" max="60" step="1" value="0"></label>
   <div id="zoom"><div id="float"><div id="tweak" hidden><button class="round mirror" data-do="left" aria-label="Rotate left"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="right" aria-label="Rotate right"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="a" aria-label="Move left"><svg><use href="#i-back"/></svg></button><button class="round" data-do="d" aria-label="Move right"><svg><use href="#i-next"/></svg></button><button class="round up" data-do="w" aria-label="Move up"><svg><use href="#i-next"/></svg></button><button class="round down" data-do="s" aria-label="Move down"><svg><use href="#i-next"/></svg></button><button class="round" data-do="trash" aria-label="Delete"><svg><use href="#i-trash"/></svg></button></div>
+    <label id="w-bar" class="chip" hidden>Wave path, gap<select id="w-gap"></select></label>
     <div id="props" hidden>
       <button id="m-color" class="chip" type="button" aria-label="Choose colour"><i></i>Colour</button>
-      <button id="m-way" class="chip" type="button"></button>
-      <label id="m-warp-l" class="chip"><span class="sr">Slow motion</span><select id="m-warp"></select></label>
-      <label id="m-size-l" class="chip">Circle<select id="m-size"></select></label>
       <label id="m-ease-l" class="chip"><svg viewBox="0 0 24 24"><path id="m-curve"/></svg><span class="sr">Easing</span><select id="m-ease"></select></label>
       <button id="m-cont" class="chip" type="button" aria-pressed="false" title="Keeps moving at the same pace before and after the arrow">Continuous</button>
       <button id="m-kin" class="chip" type="button" title="Select everything with this movement"></button>
       <button id="m-off" class="chip" type="button"><svg><use href="#i-trash"/></svg>Movement</button>
     </div>
+    <div id="fx" hidden></div>
     <div id="picker" hidden>
       <div id="swatches"></div>
       <label>Hue<input id="k-h" type="range" min="0" max="359" step="1"></label>
       <label>Strength<input id="k-s" type="range" min="0" max="100" step="1"></label>
       <label>Brightness<input id="k-v" type="range" min="0" max="100" step="1"></label>
       <button id="k-done" class="btn main" type="button">Done</button>
-    </div></div><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button><button id="e-music" class="round" aria-label="Play music" aria-pressed="false" title="Play music (P)"><svg><use href="#i-music"/></svg></button></div>
+    </div></div><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button><button id="e-music" class="round" aria-label="Play music" aria-pressed="false" title="Play music (P)"><svg><use href="#i-music"/></svg></button><button id="e-wave" class="round" aria-label="Wave path maker" aria-pressed="false" title="Wave path maker"><svg><use href="#i-wave"/></svg></button></div>
   <div id="botbar" class="bar">
     <div id="tools" role="radiogroup" aria-label="Tool">
       <button class="tool" data-tool="build" role="radio"><svg><use href="#i-build"/></svg><span>Build</span></button>
@@ -111,7 +114,7 @@
       <button class="tool" data-tool="select" role="radio"><svg><use href="#i-select"/></svg><span>Select</span></button>
       <button class="tool" data-tool="move" role="radio"><svg><use href="#i-move"/></svg><span>Move</span></button>
     </div>
-    <div id="palette"></div>
+    <div id="pieces"><div id="tabs" role="group" aria-label="Kinds of pieces"></div><div id="palette"></div></div>
     <div id="selbar" hidden>
       <span id="selcount"></span>
       <button class="tool" data-sel="copy"><svg><use href="#i-copy"/></svg><span>Duplicate</span></button>
@@ -125,7 +128,7 @@
 <section id="play" class="screen" hidden>
   <button id="p-pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
   <button id="p-stop" class="btn"><svg><use href="#i-stop"/></svg>Stop test</button>
-  <div id="meter"><i></i></div><output id="percent">0%</output>
+  <div id="meter"><span><i></i></span></div><output id="percent">0%</output>
   <div id="flash"></div>
 </section>
 
@@ -147,6 +150,7 @@
   <label>Sound effects<input id="s-effects" type="range" min="0" max="100"></label>
   <label>Swipe distance needed<input id="s-swipe" type="range" min="10" max="70"><small>On touch screens. Shorter reacts sooner, longer avoids accidents.</small></label>
   <label>Jump while upside down<select id="s-flip"><option value="down">Down, away from the ceiling</option><option value="up">Up, same as on the ground</option><option value="both">Either way</option></select></label>
+  <button id="s-id" type="button" class="btn"><svg><use href="#i-copy"/></svg>Copy my player ID</button>
   <button class="btn main" value="close">Done</button>
 </dialog>
 
@@ -209,6 +213,7 @@
 <dialog id="d-post"><h2></h2>
   <p class="stat"></p>
   <label>Your nickname<input id="o-nick" type="text" maxlength="20" autocomplete="off"><small>Everyone can see it, so don’t use your real name.</small></label>
+  <label>How hard is it?<select id="o-tier"></select><small>Players see this as your suggestion until the difficulty is decided.</small></label>
   <p class="error" role="alert"></p>
   <button class="btn main" value="post"></button>
   <button class="btn" value="remove"><svg><use href="#i-trash"/></svg>Take it offline</button>

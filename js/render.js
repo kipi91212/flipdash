@@ -179,16 +179,28 @@ class Renderer {
    * index(): sort objects into columns and note which sides of each block are open,
    * so that neighbouring blocks join into one shape. */
   static index(objects) {
-    const at = new Map(objects.filter(o => !TYPES[o.t].back).map(o => [o.x + ',' + o.y, o])), cols = new Map();
+    const at = new Map(), cols = new Map();   // at: what fills each square, and which of its sides are closed off
+    for (const o of objects) {
+      const kind = TYPES[o.t].kind; if (kind !== 'solid' && kind !== 'slope') continue;
+      if (kind === 'solid') { at.set(o.x + ',' + o.y, { o, sides: o.t === 'block' ? 15 : 0 }); continue; }
+      const q = slopeShape(o.t, o.r), right = q.corner === 0 || q.corner === 3;   // sides as below: 1 up, 2 right, 4 down, 8 left
+      for (let i = 0; i < q.w; i++) for (let j = 0; j < q.h; j++) at.set((o.x + i) + ',' + (o.y + j), { o, sides: ((q.g > 0 ? j === 0 : j === q.h - 1) ? (q.g > 0 ? 4 : 1) : 0) | ((right ? i === q.w - 1 : i === 0) ? (right ? 2 : 8) : 0) });
+    }
+    const wall = (x, y, side, o) => { const n = at.get(x + ',' + y); return !!n && n.o.m === o.m && !!(n.sides & side); };
     cols.movers = [];   // drawn wherever their movement has taken them
     cols.pits = pitSpans(objects);
     // screen directions clockwise from up: up, right, down, left
     const dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
     objects.forEach(o => {
       let m = 255;   // bits 1-8: open sides (up, right, down, left); 16-128: open diagonals (up-right, down-right, down-left, up-left)
-      if (o.t === 'block') { m = 0; dirs.forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy)); if (!n || n.t !== 'block' || n.m !== o.m) m |= 1 << i; });
-        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy)); if (n?.t !== 'block' || n.m !== o.m) m |= 16 << i; }); }
-      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy)); if (n && n.t === 'slab' && n.r === o.r && n.m === o.m) m &= ~(1 << i); }
+      if (o.t === 'block') { m = 0; dirs.forEach(([dx, dy], i) => { if (!wall(o.x + dx, o.y + dy, 1 << (i + 2) % 4, o)) m |= 1 << i; });
+        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (!n || n.t === 'slab' || n.m !== o.m) m |= 16 << i; }); }
+      if (TYPES[o.t].kind === 'slope') {   // 1: its level side is open, 2: its upright side is
+        const q = slopeShape(o.t, o.r), right = q.corner === 0 || q.corner === 3, y = q.g > 0 ? o.y - 1 : o.y + q.h, x = right ? o.x + q.w : o.x - 1; m = 0;
+        for (let i = 0; i < q.w; i++) if (!wall(o.x + i, y, q.g > 0 ? 1 : 4, o)) m |= 1;
+        for (let j = 0; j < q.h; j++) if (!wall(x, o.y + j, right ? 8 : 2, o)) m |= 2;
+      }
+      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (n && n.t === 'slab' && n.r === o.r && n.m === o.m) m &= ~(1 << i); }
       if (motion(o.m)) { if (TYPES[o.t].kind !== 'pit') { cols.movers.push({ o, m }); return; } }
       const x = Math.floor(o.x);
       if (!cols.has(x)) cols.set(x, []);
@@ -216,6 +228,7 @@ class Renderer {
   /* A sprite is a canvas two cells wide with the object in the middle, leaving room for glow. */
   paintSprite(t, r, m, s, th) {
     if (isTall(t)) return this.paintPortal(t, s);
+    if (TYPES[t].kind === 'slope') return this.paintSlope(t, r, m, s, th);
     const c = newCanvas(s * 2, s * 2), g = c.getContext('2d');
     g.translate(s, s); if (t !== 'block') g.rotate(r * Math.PI / 2); g.translate(-s / 2, -s / 2);
     const lw = Math.max(1.5, s * 0.065);
@@ -315,15 +328,21 @@ class Renderer {
         const inward = r === 2; g.beginPath(); g.arc(0, 0, s * (inward ? 0.05 : 0.09), 0, 7); g.stroke();
         for (let i = 0; i < 4; i++) { g.save(); g.rotate(i * Math.PI / 2 + Math.PI / 4); inward ? arrow(0.4, 0.17) : arrow(0.19, 0.4); g.restore(); }
       } else { g.rotate(Math.PI / 4); g.lineWidth = s * 0.1; g.beginPath(); g.moveTo(-s * 0.2, -s * 0.25); g.lineTo(-s * 0.2, s * 0.25); g.stroke(); g.lineWidth = s * 0.08; arrow(-0.03, 0.34); }
-    } else if (t === 'color' || t === 'lens') {
-      const f = g.createLinearGradient(0, 0, s, s), lens = t === 'lens'; (lens ? ['#6b5bff', '#1d0b4a'] : ['#ff3d7f', '#ffd23a', '#2be8bb', '#3d7bff']).forEach((c, i, a) => f.addColorStop(i / (a.length - 1), c));
+    } else if (t === 'check') {   // a flag: grey until it is passed (m = 1), then bright
+      const on = m !== 0, cloth = on ? '#2be8bb' : '#b9a9c4';
+      if (on) { const f = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s * 0.95); f.addColorStop(0, 'rgba(43,232,187,.55)'); f.addColorStop(1, 'rgba(43,232,187,0)'); g.fillStyle = f; g.fillRect(-s / 2, -s / 2, s * 2, s * 2); }
+      g.lineCap = g.lineJoin = 'round';
+      const flag = () => { g.beginPath(); g.moveTo(s * 0.3, s * 0.1); g.quadraticCurveTo(s * 0.55, s * -0.02, s * 0.7, s * 0.12); g.quadraticCurveTo(s * 0.82, s * 0.2, s * 0.96, s * 0.13); g.lineTo(s * 0.86, s * 0.33); g.lineTo(s * 0.96, s * 0.53); g.quadraticCurveTo(s * 0.8, s * 0.6, s * 0.66, s * 0.5); g.quadraticCurveTo(s * 0.5, s * 0.42, s * 0.3, s * 0.54); g.closePath(); };
+      flag(); g.strokeStyle = INK; g.lineWidth = s * 0.15; g.stroke(); g.beginPath(); g.moveTo(s * 0.27, s * 0.08); g.lineTo(s * 0.27, s * 0.95); g.strokeStyle = INK; g.lineWidth = s * 0.2; g.stroke();
+      flag(); g.fillStyle = cloth; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = s * 0.05; g.stroke(); g.beginPath(); g.moveTo(s * 0.27, s * 0.08); g.lineTo(s * 0.27, s * 0.95); g.strokeStyle = '#fff'; g.lineWidth = s * 0.09; g.stroke();
+    } else if (t === 'color' || t === 'effect') {
+      const f = g.createLinearGradient(0, 0, s, s), effect = t === 'effect'; (effect ? ['#6b5bff', '#1d0b4a'] : ['#ff3d7f', '#ffd23a', '#2be8bb', '#3d7bff']).forEach((c, i, a) => f.addColorStop(i / (a.length - 1), c));
       g.fillStyle = INK; g.beginPath(); g.roundRect(s * 0.03, s * 0.03, s * 0.94, s * 0.94, s * 0.22); g.fill();
       g.fillStyle = f; g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.fill();
-      if (lens) {   // darkness with a hole, and a clock hand for the slow motion
-        if (r === 2) { g.translate(s, s); g.rotate(Math.PI); }
-        g.beginPath(); g.roundRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.16); g.arc(s / 2, s / 2, s * (r === 2 ? 0.33 : 0.25), 0, Math.PI * 2, true); g.fillStyle = rgba('#0b0214', 0.75); g.fill();
-        g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s * 0.06; g.beginPath(); g.arc(s / 2, s / 2, s * (r === 2 ? 0.33 : 0.25), 0, 7); g.stroke();
-        g.beginPath(); g.moveTo(s / 2, s * 0.37); g.lineTo(s / 2, s / 2); g.lineTo(s * 0.6, s * 0.56); g.stroke();
+      if (effect) {   // sparkles
+        for (const [x, y, k, c] of [[0.44, 0.55, 0.3, '#ffd91a'], [0.72, 0.29, 0.15, '#fff'], [0.74, 0.72, 0.1, '#2be8bb']]) {
+          g.fillStyle = c; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, q = i % 2 ? k * 0.32 : k; g.lineTo((x + Math.sin(a) * q) * s, (y - Math.cos(a) * q) * s); } g.fill();
+        }
       } else this.paintDrop(g, s, '7a2bff');
     } else if (t === 'start') {
       g.strokeStyle = '#fff'; g.lineWidth = lw; g.setLineDash([s * 0.16, s * 0.1]); g.fillStyle = rgba('#3df5c4', 0.45);
@@ -333,6 +352,22 @@ class Renderer {
     return c;
   }
 
+  /* A slope: a triangle filling one corner of its box. The canvas is four cells wide, with its square in the middle. */
+  paintSlope(t, r, m, s, th) {
+    const c = newCanvas(s * 4, s * 4), g = c.getContext('2d'), q = slopeShape(t, r), W = q.w * s, H = q.h * s, lw = Math.max(1.5, s * 0.065), e = th.edge;
+    g.translate(s * 1.5, s * 2.5 - H);
+    const box = [[W, H], [0, H], [0, 0], [W, 0]], P = box[q.corner], A = box[(q.corner + 1) % 4], B = box[(q.corner + 3) % 4];   // P: the square corner, A to B: the slope
+    const len = Math.hypot(W, H), nx = (P[0] ? -1 : 1) * H / len, ny = (P[1] ? -1 : 1) * W / len;   // pointing out of the slope
+    const line = (a, b) => { g.beginPath(); g.moveTo(...a); g.lineTo(...b); }, level = A[1] === P[1] ? A : B, upright = level === A ? B : A;
+    const glow = (a, b, dx, dy) => { const d = s * 0.22, f = g.createLinearGradient(a[0], a[1], a[0] + dx * d, a[1] + dy * d); f.addColorStop(0, rgba(e, 0.26)); f.addColorStop(1, rgba(e, 0)); g.fillStyle = f; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(b[0] + dx * d, b[1] + dy * d); g.lineTo(a[0] + dx * d, a[1] + dy * d); g.fill(); };
+    glow(A, B, nx, ny); if (m & 1) glow(P, level, 0, P[1] ? 1 : -1); if (m & 2) glow(P, upright, P[0] ? 1 : -1, 0);
+    g.save(); g.beginPath(); g.moveTo(...P); g.lineTo(...A); g.lineTo(...B); g.closePath(); g.clip();
+    g.fillStyle = th.block[1]; g.fillRect(0, 0, W, H);
+    const wash = (a, dx, dy, col, k, d) => { const f = g.createLinearGradient(a[0], a[1], a[0] - dx * d, a[1] - dy * d); f.addColorStop(0, rgba(col, k)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.fillRect(0, 0, W, H); };
+    for (const [col, k, d] of [[th.block[0], 0.8, s * 0.9], [e, 0.32, s * 0.34]]) { wash(A, nx, ny, col, k, d); if (m & 1) wash(P, 0, P[1] ? 1 : -1, col, k, d); if (m & 2) wash(P, P[0] ? 1 : -1, 0, col, k, d); }
+    g.strokeStyle = e; g.lineWidth = lw * 2; g.lineCap = 'round'; line(A, B); g.stroke(); if (m & 1) { line(P, level); g.stroke(); } if (m & 2) { line(P, upright); g.stroke(); }
+    g.restore(); return c;
+  }
   /* The dot on a colour trigger that shows its colour. */
   paintDrop(g, s, c) { g.beginPath(); g.arc(s / 2, s / 2, s * 0.25, 0, 7); g.fillStyle = '#' + c; g.fill(); g.lineWidth = s * 0.07; g.strokeStyle = '#fff'; g.stroke(); }
 
@@ -452,8 +487,20 @@ class Renderer {
   /* What a portal shows in its middle: the vehicle it gives you, or the way you will fall. */
   paintInside(g, t, s, k) {
     g.scale(k, k);
-    if (TYPES[t].mode) { g.translate(-s / 2, -s / 2); return this.paintHero(g, TYPES[t].mode, s); }
-    g.scale(1, TYPES[t].grav); g.lineCap = g.lineJoin = 'round';   // drawn pointing down
+    const T = TYPES[t]; g.lineCap = g.lineJoin = 'round';
+    if (T.mode) { g.translate(-s / 2, -s / 2); return this.paintHero(g, T.mode, s); }
+    if (T.kind === 'size') {   // the cube as it will be, inside corners that close in or open out
+      const q = T.mini ? 0.5 : 0.85, a = 0.52, b = T.mini ? -0.16 : 0.16;
+      g.save(); g.scale(q, q); g.translate(-s / 2, -s / 2); this.paintHero(g, 'cube', s); g.restore();
+      for (const [c, w] of [[INK, 0.24], ['#fff', 0.11]]) { g.strokeStyle = c; g.lineWidth = s * w; for (const d of [-1, 1]) { const y = d * (T.mini ? 0.95 : 0.85) * s; g.beginPath(); g.moveTo(-s * 0.26, y - d * b * s / 2); g.lineTo(0, y + d * b * s / 2); g.lineTo(s * 0.26, y - d * b * s / 2); g.stroke(); } }
+      return;
+    }
+    if (T.kind === 'speed') {   // arrows: the more, the faster, and one backwards for slow
+      const n = Math.max(1, T.speed), back = T.speed === 0, step = n > 2 ? 0.27 : 0.36, h = n > 3 ? 0.34 : 0.42;
+      for (const [c, w] of [[INK, 0.3], ['#fff', 0.14]]) { g.strokeStyle = c; g.lineWidth = s * w; for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * step * s, d = back ? -1 : 1; g.beginPath(); g.moveTo(x - d * s * 0.14, -h * s); g.lineTo(x + d * s * 0.16, 0); g.lineTo(x - d * s * 0.14, h * s); g.stroke(); } }
+      return;
+    }
+    g.scale(1, T.grav);   // drawn pointing down
     for (const [c, w] of [[INK, 0.34], ['#fff', 0.17]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(0, -s * 0.42); g.lineTo(0, s * 0.4); g.moveTo(-s * 0.3, s * 0.1); g.lineTo(0, s * 0.42); g.lineTo(s * 0.3, s * 0.1); g.stroke(); }
   }
   /* For the editor's buttons: a rounder ring, so the vehicle inside is big enough to recognise. */
@@ -507,10 +554,10 @@ class Renderer {
 
   /* opts: used (Set of object keys), pulse, time, enter (objects pop in at the right edge), hide (Set),
    * at: the cube's x, which decides where moving pieces are (null: everything where it was built) */
-  objects(cols, { used, pulse = 0, time = 0, enter = false, hide, markers = false, at = null } = {}) {
+  objects(cols, { used, reached, pulse = 0, time = 0, enter = false, hide, markers = false, at = null } = {}) {
     const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1) + 1;
     // back to front: decorations and ground spikes, then orbs, spikes and so on, then blocks, then the editor's markers
-    const depth = o => ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, solid: 2 }[TYPES[o.t].kind] ?? 1;
+    const depth = o => ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, check: 0, solid: 2, slope: 2 }[TYPES[o.t].kind] ?? 1;
     const moved = [];
     for (const q of cols.movers) {
       const mv = motion(q.o.m), k = at == null ? 0 : motionShare(mv, at), x = q.o.x + mv.dx * k, y = q.o.y + mv.dy * k;
@@ -531,7 +578,7 @@ class Renderer {
         if (spent) ctx.globalAlpha = 0.3;
         if (TYPES[o.t].kind === 'pit') { const c = this.tagSprite(o.t); ctx.drawImage(c, this.sx(o.x), this.sy(o.y + 1)); continue; }
         const under = this.sink(o.y);
-        this.stamp(o.t, o.r, m, o.x, o.y, k2);
+        this.stamp(o.t, o.r, o.t === 'check' ? (!reached || reached.has(key) ? 1 : 0) : m, o.x, o.y, k2);
         if (under) { ctx.restore(); if (o.y < -0.6) { ctx.globalAlpha = 1; continue; } }
         if (o.t === 'color') { ctx.save(); ctx.translate(X - s / 2, Y - s / 2); this.paintDrop(ctx, s, o.c); ctx.restore(); }
         if (markers && o.m) { ctx.fillStyle = '#2be8bb'; ctx.strokeStyle = INK; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.moveTo(X + s * 0.26, Y - s * 0.46); ctx.lineTo(X + s * 0.46, Y - s * 0.31); ctx.lineTo(X + s * 0.26, Y - s * 0.16); ctx.closePath(); ctx.fill(); ctx.stroke(); }   // it has a movement
@@ -629,10 +676,35 @@ class Renderer {
     if (ceil < Infinity) slab(ceil + (1 - open) * 4, -1);
     if (floor > 0) slab(floor - (1 - open) * 4, 1);
   }
-  cube(x, y, angle, squash = 0, scale = 1, mode = 'cube', flip = false) {
-    const { ctx, s } = this;
-    ctx.save(); ctx.translate(this.sx(x + 0.5), this.sy(y + 0.5)); ctx.scale(scale * (1 + squash), scale * (1 - squash)); ctx.rotate(angle * Math.PI / 180); if (flip) ctx.scale(1, -1);
+  /* size: 1, or less for a mini one; it stays in the middle of its square, with its bottom at y. */
+  cube(x, y, angle, squash = 0, scale = 1, mode = 'cube', flip = false, size = 1) {
+    const { ctx, s } = this; scale *= size;
+    ctx.save(); ctx.translate(this.sx(x + 0.5), this.sy(y + size / 2)); ctx.scale(scale * (1 + squash), scale * (1 - squash)); ctx.rotate(angle * Math.PI / 180); if (flip) ctx.scale(1, -1);
     ctx.drawImage(this.heroSprite(mode, s), -s, -s, s * 2, s * 2); ctx.restore();
+  }
+
+  /* A spider's jump across: a flash of light where it went, copies of it on the way, and a splash at both
+   * ends. b: { x, from, to: the heights of its middle, size, flip, t: seconds since } */
+  blink(b) {
+    const { ctx, s } = this, k = 1 - b.t / 0.42; if (k <= 0) return;
+    const X = this.sx(b.x + 0.5), Y0 = this.sy(b.from), Y1 = this.sy(b.to), top = Math.min(Y0, Y1), tall = Math.abs(Y1 - Y0), w = s * b.size * (0.25 + 0.75 * k * k), col = MODES.spider.color, calm = calmMotion.matches;
+    const f = ctx.createLinearGradient(X - w, 0, X + w, 0); f.addColorStop(0, rgba(col, 0)); f.addColorStop(0.3, rgba(col, 0.55 * k)); f.addColorStop(0.5, rgba('#ffffff', 0.95 * k)); f.addColorStop(0.7, rgba(col, 0.55 * k)); f.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = f; ctx.fillRect(X - w, top, w * 2, tall);
+    if (calm) return;
+    const n = Math.max(2, Math.min(7, Math.round(tall / s))), pic = this.heroSprite('spider', s);
+    for (let i = 0; i < n; i++) {   // the copies near where it came from go first
+      const a = clamp(k * 1.5 - (1 - i / n) * 0.7, 0, 1) * 0.6; if (!a) continue;
+      ctx.save(); ctx.globalAlpha = a; ctx.translate(X, Y0 + (Y1 - Y0) * i / n); ctx.scale(b.size * 0.85, b.size * 1.25 * (b.flip ? -1 : 1)); ctx.drawImage(pic, -s, -s, s * 2, s * 2); ctx.restore();
+    }
+    ctx.lineJoin = 'round'; const beat = Math.floor(b.t * 30);
+    for (const side of [-1, 1]) {   // crackling threads
+      ctx.beginPath(); const m = Math.max(3, Math.round(tall / s * 2.5));
+      for (let i = 0; i <= m; i++) { const j = Math.sin((i * 12.9 + beat * 7.3 + side * 3.1) * 43.7); ctx.lineTo(X + (side * 0.2 + j * 0.26) * s * b.size * Math.sin(i / m * Math.PI), Y0 + (Y1 - Y0) * i / m); }
+      ctx.globalAlpha = k; ctx.strokeStyle = side > 0 ? '#ffffff' : '#e2c4ff'; ctx.lineWidth = s * 0.07 * k; ctx.stroke();
+    }
+    ctx.lineWidth = s * 0.14 * k; ctx.strokeStyle = '#ffffff';
+    for (const [Y, d] of [[Y0, Math.sign(Y0 - Y1)], [Y1, Math.sign(Y1 - Y0)]]) { ctx.beginPath(); ctx.ellipse(X, Y + d * s * b.size / 2, s * (0.4 + 1.7 * (1 - k)), s * (0.08 + 0.3 * (1 - k)), 0, 0, 7); ctx.stroke(); }
+    ctx.globalAlpha = 1;
   }
 
   trail(points) {
@@ -641,7 +713,7 @@ class Renderer {
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i];
       if (a.gap) continue;
-      ctx.globalAlpha = b.life * 0.6; ctx.strokeStyle = b.color; ctx.lineWidth = s * 0.5 * b.life;
+      ctx.globalAlpha = b.life * 0.6; ctx.strokeStyle = b.color; ctx.lineWidth = s * 0.5 * b.life * (b.wide || 1);
       ctx.beginPath(); ctx.moveTo(this.sx(a.x), this.sy(a.y)); ctx.lineTo(this.sx(b.x), this.sy(b.y)); ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -667,10 +739,11 @@ class Renderer {
 
   /* Small still pictures for buttons and cards. */
   icon(canvas, t, r = 0, props) {
-    const d = this.dpr, px = canvas.clientWidth || 44, s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
+    const d = this.dpr, px = canvas.clientWidth || 44, steep = t === 'steep' || t === 'steep-b', s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : steep ? 0.44 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
     if (t === 'color' && props) { const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, s / 2, s / 2); this.paintDrop(g, s, props.c); }
     canvas.width = canvas.height = Math.round(px * d);
-    canvas.getContext('2d').drawImage(pic, (canvas.width - pic.width) / 2, (canvas.height - pic.height) / 2);
+    const { w, h } = footprint({ t, r });
+    canvas.getContext('2d').drawImage(pic, (canvas.width - pic.width - (w - 1) * s) / 2, (canvas.height - pic.height + (h - 1) * s) / 2);
   }
   static miniature(canvas, level) {
     const th = THEMES[Object.hasOwn(THEMES, level.theme) ? level.theme : 'sunburst'], w = canvas.width = Math.round((canvas.clientWidth || 320) * 2), h = canvas.height = Math.round((canvas.clientHeight || 120) * 2), g = canvas.getContext('2d');
@@ -686,9 +759,13 @@ class Renderer {
       const x = i * s / 2, y = base - (p.y + (p.r ? 1 : 0)) * s; g.fillStyle = '#07010b'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + s / 4, y - s * (p.r ? -0.6 : 0.6)); g.lineTo(x + s / 2, y); g.fill();
     }
     for (const o of level.objects) {
-      if (['pit', 'trigger', 'deco'].includes(TYPES[o.t].kind)) continue;
+      if (['pit', 'trigger', 'deco', 'check'].includes(TYPES[o.t].kind)) continue;
       const x = (o.x - from) * s, y = base - (o.y + 1) * s;
       if (x < -s || x > w || o.t === 'start') continue;
+      if (TYPES[o.t].kind === 'slope') {
+        const q = slopeShape(o.t, o.r), W = q.w * s, y0 = y + s - q.h * s, box = [[W, q.h * s], [0, q.h * s], [0, 0], [W, 0]]; g.beginPath(); for (const i of [3, 0, 1]) { const p = box[(q.corner + i) % 4]; g.lineTo(x + p[0], y0 + p[1]); }
+        g.closePath(); g.fillStyle = th.block[1]; g.fill(); const [a, b] = [box[(q.corner + 1) % 4], box[(q.corner + 3) % 4]]; g.beginPath(); g.moveTo(x + a[0], y0 + a[1]); g.lineTo(x + b[0], y0 + b[1]); g.strokeStyle = th.edge; g.lineWidth = 3; g.stroke(); continue;
+      }
       g.save(); g.translate(x + s / 2, y + s / 2); g.rotate(o.r * Math.PI / 2); g.translate(-s / 2, -s / 2);
       if (o.t === 'block' || o.t === 'slab') { g.fillStyle = th.block[1]; g.fillRect(0, 0, s + 1, o.t === 'slab' ? s / 2 : s + 1); g.fillStyle = th.edge; g.fillRect(0, 0, s + 1, 3); }
       else if (o.t === 'spike' || o.t === 'mini') { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(s * 0.05, s); g.lineTo(s / 2, o.t === 'mini' ? s * 0.5 : 0); g.lineTo(s * 0.95, s); g.fill(); }

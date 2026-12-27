@@ -2,13 +2,151 @@
  * are songs that players upload (songs.js); those are named by { id, beats } instead of a number.
  *
  * A song is a loop of chords plus 16-step patterns. In `lead`, a digit is a note of the
- * current chord (3 and up are the same notes an octave higher) and '.' is a rest. */
+ * current chord (3 and up are the same notes an octave higher) and '.' is a rest.
+ * Levels name a built-in song by its place in the list, so add new ones at the end. */
 const SONGS = [
   { name: 'Skyline', bpm: 134, root: 45, chords: [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]], lead: ['0.2.4.2.5.4.2.4.', '4.4.5..4.2..0.2.'], bass: 'x..x..x.x..x..x.' },
   { name: 'Tidal', bpm: 126, root: 43, chords: [[0, 4, 7], [-3, 0, 4], [5, 9, 12], [-5, -1, 2]], lead: ['0..2..4..2..5.4.', '5.4.2.4.5...4.2.'], bass: 'x.x...x.x.x...x.' },
   { name: 'Overgrowth', bpm: 142, root: 40, chords: [[0, 3, 7], [5, 8, 12], [-2, 2, 5], [3, 7, 10]], lead: ['02450245024502.4', '5..5..4.2..2..4.'], bass: 'x.xx..x.x.xx..x.' },
   { name: 'Afterglow', bpm: 118, root: 47, chords: [[0, 3, 7], [-5, -2, 2], [-4, 0, 3], [-2, 2, 5]], lead: ['4...2...5...4.2.', '0.2.4.5.4.2.0...'], bass: 'x...x.x.x...x.x.' }
 ];
+
+/* Pieces by kipi91212, from the scores at musescore.com/user/55494878, written out note by note: [tune, bass]
+ * for every bar. A note's length follows the colon, in sixteenths; without one it is 2. + joins notes into a
+ * chord. drums, in sixteenths: k kick, s snare, h hat. They are played at one tempo and repeat from the start. */
+SONGS.push(
+  { name: 'Cubadoid in C minor', by: 'kipi91212', bpm: 132, parts: [
+    { beats: 7, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.s.h.', bars: [
+      ['c4 d4 eb4 f4 g4:4 g3:4 g3:4 eb4:4 eb4:4', 'c2:4 c2:4 g2+eb2+c2:4 eb2+c2:4 eb2+c2:4 g2+c2:4 g2+c2:4'],
+      ['c4 d4 eb4 f4 g4:4 g3:4 g3:4 g4:4 g4:4', 'c2:4 c2:4 g2+eb2+c2:4 eb2+c2:4 eb2+c2:4 g2+c2:4 g2+c2:4'],
+      ['c4 d4 eb4:4 g4:4 eb5:4 g4:4 c5:8', 'g2+eb2+c2:8 g2:4 g2:4 g2:4 g3+eb3+c3:8'],
+      ['c4 d4 eb4:4 c4:4 ab4:4 c4:4 eb4:8', 'g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4'],
+      ['c4 d4 eb4:4 c4:4 ab4:4 c4:4 bb4:4 c4:4', 'c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4'] ] },
+    { beats: 2, drums: 'k.h.s.h.', bars: [
+      ['c5:8', 'eb4+g3+c3:8'] ] },
+    { beats: 7, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.s.h.', bars: [
+      ['c5 bb4 ab4 g4 f4:4 eb4:4 d4:4 c4:8', 'g3+eb3+c3:12 eb3:4 d3:4 c3:8'] ] },
+    { beats: 7, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.s.h.', bars: [
+      ['c4 d4 eb4 f4 g4:4 g3:4 g3:4 eb4:4 eb4:4', 'c2:4 c2:4 g2+eb2+c2:4 eb2+c2:4 eb2+c2:4 g2+c2:4 g2+c2:4'],
+      ['c4 d4 eb4 f4 g4:4 g3:4 g3:4 g4:4 g4:4', 'c2:4 c2:4 g2+eb2+c2:4 eb2+c2:4 eb2+c2:4 g2+c2:4 g2+c2:4'],
+      ['c4 d4 eb4:4 g4:4 eb5:4 g4:4 c5:8', 'g2+eb2+c2:8 g2:4 g2:4 g2:4 g3+eb3+c3:8'],
+      ['c4 d4 eb4:4 c4:4 ab4:4 c4:4 eb4:8', 'g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4'],
+      ['c4 d4 eb4:4 c4:4 ab4:4 c4:4 bb4:4 c4:4', 'c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4 g3+c3:4 c3+g2:4'] ] },
+    { beats: 2, drums: 'k.h.s.h.', bars: [
+      ['c5:8', 'eb4+g3+c3:8'] ] },
+    { beats: 7, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.s.h.', bars: [
+      ['c5 d5 eb5 f5 eb5 d5 c5 eb5 d5 c5 bb4 db5 c5 bb4', 'eb4+c4+g3:8 eb4+c4+g3:8 f4+d4+bb3:8 eb4+c4+ab3:4'],
+      ['ab4 cb5 bb4 ab4 g4 bb4 ab4 g4 f4 ab4 g4 f4 e4:3 c4:1', 'eb4+c4+ab3:4 eb4+d4+bb3:8 eb4+c4+g3:8 c4+g3+eb3:8'] ] },
+    { beats: 4, drums: 'k.......s.......', bars: [
+      ['ab4:16', 'g3+eb3+c3:16'],
+      ['g4:16', 'f3+d3+bb2:16'],
+      ['eb4:16', 'eb3+c3+g2:16'],
+      ['d4 c4 d4 eb4 g4:4 g3:4', 'f3+d3+bb2:16'] ] },
+    { beats: 4, drums: 'k.h.s.h.k.h.s.h.', bars: [
+      ['ab4:16', 'g3+eb3+c3:16'],
+      ['g4:16', 'f3+d3+bb2:16'],
+      ['eb4:16', 'eb3+c3+g2:16'],
+      ['d4 c4 d4 eb4 g4:4 g3:4', 'f3+d3+bb2:16'] ] },
+    { beats: 4, drums: 'k.h.s.h.k.h.s.h.', bars: [
+      ['c4:3 d4:1 eb4:3 f4:1 g4 g3 g4 g3', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'],
+      ['ab4:3 g4:1 f4 ab4 g4 f4 eb4 d4', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'],
+      ['c4:3 d4:1 eb4 ab4 c5 g4 eb5 g4', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'],
+      ['c5:16', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'],
+      ['c5:3 bb4:1 ab4 c5 bb4 ab4 g4:3 bb4:1', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'],
+      ['c4:3 c4:1 c4 c4 c4:8', 'c3:4 g3+eb3:4 c3:4 g3+eb3:4'] ] },
+    { beats: 7, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.s.h.', bars: [
+      ['c4 d4 eb4 f4 g4:4 c4:4 eb4:4 c4:4 g4:4', 'g3+eb3+c3:12 c3:4 eb3:4 c3:4 g3:4'],
+      ['ab4 g4 f4 ab4 g4:4 f4:4 eb4:4 g3:4 c4:4', 'ab3+f3+d3:12 f3:4 eb3:4 g2:4 c3:4'] ] },
+    { beats: 8, drums: 'k.h.s.h.k.h.s.h.k.h.s.h.k.h.s.h.', bars: [
+      ['c5 d5 eb5 f5 g5:4 c5:4 eb5:4 c5:4 g5:8', 'g3+eb3+c3:12 c3:4 eb3:4 c3:4 g3:8'],
+      ['ab5 g5 f5 ab5 g5:4 f5:4 eb5:4 g4:4 c5:8', 'ab3+f3+d3:4 ab3+f3+d3:8 f3:4 eb3:4 g2:4 c3:8'] ] } ] },
+  { name: 'Halloween March', by: 'kipi91212', bpm: 120, parts: [
+    { beats: 2, drums: 'k.h.k.h.', bars: [
+      ['c4:4 c4 eb4', 'c3:4 c3:4'],
+      ['g4:4 g4 eb4', 'bb2:4 bb2:4'],
+      ['ab4 eb4 eb4 ab4', 'ab2:4 ab2:4'],
+      ['g4 eb4 eb4 g4', 'g2:4 g2:4'],
+      ['c4:4 c4 eb4', 'c3:4 c3:4'],
+      ['g4:4 g4 eb4', 'bb2:4 bb2:4'],
+      ['ab4 bb4 ab4 f4', 'ab2:4 ab2:4'],
+      ['g4 ab4 g4:4', 'g2:4 g2:4'] ] },
+    { beats: 2, drums: 'k.h.s.h.', bars: [
+      ['c5 g4 c5:4', 'c3:4 c3:4'],
+      ['c5 d5 eb5:4', 'bb2:4 bb2:4'],
+      ['ab4 c5 d5 eb5', 'ab2:4 ab2:4'],
+      ['d5 c5 bb4:4', 'g2:4 g2:4'],
+      ['c5 g4 c5:4', 'c3:4 c3:4'],
+      ['d5:1 eb5:1 d5:1 c5:1 bb4:4', 'bb2:4 bb2:4'],
+      ['c5 c5 ab5 c5', 'ab2:4 ab2:4'],
+      ['g5 eb5:1 d5:1 c5 bb4', 'g2:4 g2:4'],
+      ['c4:4 c4 eb4', 'c3:4 c3:4'],
+      ['g4:4 g4 eb4', 'bb2:4 bb2:4'],
+      ['ab4 f4 f4 ab4', 'f2:4 f2:4'],
+      ['g4 d4 eb4 g4', 'c3:4 c3:4'],
+      ['c4:4 c4 eb4', 'ab2:4 ab2:4'],
+      ['g4:4 g4 eb4', 'g2:4 g2:4'],
+      ['c5 c5 bb4 d5', 'c3:4 bb2:4'],
+      ['eb5 d5 c5:4', 'c3:4 c3:4'] ] },
+    { beats: 2, drums: 'khhhshhh', bars: [
+      ['c5:1 c4:1 g4:1 bb4:1 c5:1 c4:1 g4:1 eb5:1', 'c4+c3:4 c4+c3:4'],
+      ['d5:1 d4:1 g4:1 c5:1 d5:1 g4:1 c5:1 d5:1', 'bb3+bb2:4 bb3+bb2:4'],
+      ['eb5:1 ab4:1 c5:1 d5:1 eb5:1 c5:1 f5:1 eb5:1', 'ab3+ab2:4 ab3+ab2:4'],
+      ['d5:1 d4:1 g4:1 c5:1 d5:1 g4:1 c5:1 d5:1', 'g3+g2:4 g3+g2:4'],
+      ['eb5:1 g4:1 c5:1 d5:1 eb5:1 d5:1 eb5:1 f5:1', 'c4+c3:4 c4+c3:4'],
+      ['d5:1 g4:1 bb4:1 c5:1 d5:1 g4:1 eb5:1 d5:1', 'bb3+bb2:4 bb3+bb2:4'],
+      ['eb5:1 ab4:1 c5:1 d5:1 eb5:1 ab4:1 f5:1 eb5:1', 'ab3+ab2:4 ab3+ab2:4'],
+      ['d5:1 c5:1 bb4:1 g4:1 bb4:1 c5:1 d5', 'g3+g2:4 g3+g2:4'] ] } ] },
+  { name: 'Journey of the Sailors', by: 'kipi91212', bpm: 200, pulse: 3, parts: [   // pulse: the lights beat once every 3 beats
+    { beats: 3, drums: 'k...h...h...', bars: [
+      ['f4:4 f4 ab4 f4:4', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['g4:4 g4 ab4 g4:4', 'eb2:4 eb3+bb2:4 eb3+bb2:4'],
+      ['eb4:4 c4:4 eb4:4', 'c2:4 c3+g2:4 c3+g2:4'],
+      ['f4:12', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['f4:4 f4 eb4 f4 ab4', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['bb4:4 ab4:4 g4:4', 'eb2:4 eb3+bb2:4 eb3+bb2:4'],
+      ['f4:4 g4 f4 eb4 c4', 'db2:4 db3+ab2:4 db3+ab2:4'],
+      ['f4:12', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['f4:4 ab4 g4 f4:4', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['g4:4 ab4 g4 ab4 c5', 'eb2:4 eb3+bb2:4 eb3+bb2:4'],
+      ['eb5+c5:4 eb5+c5:4 db5:4', 'db3:4 db4+ab3:4 db4+ab3:4'],
+      ['c5:8 bb4:4', 'ab2:4 ab3+eb3:4 ab3+eb3:4'],
+      ['ab4:4 g4 ab4 g4:4', 'f2:4 f3+c3:4 f3+c3:4'],
+      ['g4:4 eb4 g4 eb4:4', 'eb2:4 eb3+bb2:4 eb3+bb2:4'],
+      ['eb4:4 c4:4 eb4:4', 'ab2:4 eb3+c3:4 eb3+c3:4'],
+      ['f4:12', 'f2:4 f3+c3:4 f3+c3:4'] ] },
+    { beats: 3, drums: 'k.h.h.s.h.h.', bars: [
+      ['', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['f4:6 f4 ab4 f4', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['c5:6 c5 bb4 ab4', 'eb2:4 eb2 eb3+bb2:4 eb3+bb2'],
+      ['ab4:6 g4 ab4 g4', 'db2:4 db2 db3+ab2:4 db3+ab2'],
+      ['f4:12', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['f4:6 f4 ab4 f4', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['g4:6 g4 f4 eb4', 'eb2:4 eb2 eb3+bb2:4 eb3+bb2'],
+      ['eb4:6 eb4 c4 eb4', 'c2:4 c2 c3+g2:4 c3+g2'],
+      ['f4:12', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['f4:6 eb4 f4 ab4', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['bb4:6 bb4 ab4 g4', 'bb1:4 bb1 bb2+f2:4 bb2+f2'],
+      ['g4:6 g4 ab4 g4', 'eb2:4 eb2 eb3+bb2:4 eb3+bb2'],
+      ['c5:12', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['f4:6 eb4 f4 ab4', 'f2:4 f2 f3+c3:4 f3+c3'],
+      ['bb4:6 bb4 ab4 g4', 'bb1:4 bb1 bb2+f2:4 bb2+f2'],
+      ['g4:6 eb4 c4 eb4', 'eb2:4 eb2 eb3+bb2:4 eb3+bb2'],
+      ['f4:12', 'f2:4 f2 f3+c3:4 f3+c3'] ] } ] }
+);
+/* What happens at every sixteenth of such a song, and where its bars start. */
+function scoreOf(song) {
+  if (song.score) return song.score;
+  const steps = [], starts = new Set(), midi = n => { const [, l, a, o] = /^([a-g])(b*)(\d)$/.exec(n); return { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[l] - a.length + 12 * (+o + 1); };
+  let at = 0;
+  for (const part of song.parts) for (const [tune, bass] of part.bars) {
+    const size = part.beats * 4; starts.add(at / 2);
+    for (let i = 0; i < size; i++) steps[at + i] = { drum: part.drums[i], tune: null, bass: null };
+    for (const [text, k] of [[tune, 'tune'], [bass, 'bass']]) { let i = at; for (const token of text.split(' ').filter(Boolean)) { const [notes, len] = token.split(':'), n = +len || 2; steps[i][k] = { notes: notes.split('+').map(midi), len: n }; i += n; } }
+    at += size;
+  }
+  return song.score = { steps, starts, intro: song.parts[0].beats * 8 };   // intro: two bars without the snare
+}
 
 /* What the menus play: soft, without drums. Not in the list that levels choose from. */
 const MENU_SONG = { name: 'Menu', soft: true, bpm: 104, root: 45, chords: [[0, 3, 7, 10], [-4, 0, 3, 7], [3, 7, 10, 14], [-2, 2, 5, 9]], lead: ['0.4.2...5.4.6...', '4...2.5...6.4.2.', '0.2.4.5.6...4...', '6.5.4.2.0...2...'], bass: 'x.....x.x.......' };
@@ -29,10 +167,14 @@ function readBeats(text) {
   return BEATS.get(text);
 }
 const writeBeats = b => b.marks ? 'm' + b.marks.map(t => Math.round(t * 1000)).sort((x, y) => x - y).filter((t, i, a) => t !== a[i - 1]).map((t, i, a) => (t - (a[i - 1] || 0)).toString(36)).join('.') : `b${+Number(b.bpm).toFixed(3)},${Math.round(b.first * 1000)}`;
-const songBeats = song => song?.id ? readBeats(song.beats) : { bpm: (SONGS[song] || SONGS[0]).bpm, first: 0 };
+function songBeats(song) {
+  if (song?.id) return readBeats(song.beats);
+  const s = SONGS[song] || SONGS[0];
+  return s.beats ||= { bpm: s.bpm, first: 0, pulse: s.pulse || 1, ...(s.parts && { starts: scoreOf(s).starts, loop: scoreOf(s).steps.length / 2 }) };   // starts: its bars, counted in half beats
+}
 /* How recently a beat fell at time t: 1 on the beat, down to 0 just before the next. */
 function beatPulse(b, t) {
-  if (!b.marks) { const n = (t - b.first) * b.bpm / 60; return 1 - (n - Math.floor(n)); }
+  if (!b.marks) { const n = (t - b.first) * b.bpm / 60 / (b.pulse || 1); return 1 - (n - Math.floor(n)); }
   let lo = 0, hi = b.marks.length;
   while (lo < hi) { const mid = lo + hi >> 1; b.marks[mid] <= t ? lo = mid + 1 : hi = mid; }
   if (!lo) return 0;
@@ -44,7 +186,7 @@ function beatsBetween(b, from, to) {
   from = Math.max(0, from);
   if (b.marks) return b.marks.filter(t => t >= from && t <= to).map(t => [t, 1]);
   const half = 30 / b.bpm, out = [];
-  for (let i = Math.ceil((from - b.first) / half - 1e-6); b.first + i * half <= to; i++) out.push([b.first + i * half, i % 8 === 0 ? 0 : i % 2 === 0 ? 1 : 2]);
+  for (let i = Math.ceil((from - b.first) / half - 1e-6); b.first + i * half <= to; i++) out.push([b.first + i * half, (b.loop ? b.starts.has(i % b.loop) : i % 8 === 0) ? 0 : i % 2 === 0 ? 1 : 2]);
   return out;
 }
 
@@ -112,6 +254,7 @@ const Sound = {
   },
   playStep(r, n, t, len) {
     if (r.song.soft) return this.softStep(r, n, t, len);
+    if (r.song.parts) return this.scoreStep(r, n, t, len);
     const { duck, out } = r, song = r.rate === 1 ? r.song : { ...r.song, root: r.song.root + 12 * Math.log2(r.rate) }, i = n % 16, bar = Math.floor(n / 16), chord = song.chords[bar % 4], full = bar >= 4 || bar % 4 === 3;
     if (i % 4 === 0) {
       this.tone(out, 'sine', 150, 42, t, 0.24, 0.95);
@@ -123,6 +266,15 @@ const Sound = {
     const pat = song.lead[Math.floor(bar / 4) % song.lead.length], q = pat[i];
     if (q !== '.') { const k = +q, note = song.root + 24 + chord[k % 3] + 12 * Math.floor(k / 3); this.synth(duck, 'square', note, t, len * 1.5, full ? 0.13 : 0.09, full ? 3600 : 1500); if (full) this.synth(duck, 'sawtooth', note + 0.09, t, len * 1.5, 0.08, 4200); }
     if (i === 0 && full) for (const k of chord) this.synth(duck, 'sawtooth', song.root + 12 + k, t, len * 15, 0.05, 1300);
+  },
+  /* A written-out piece: the tune on a bright synth, its bass below, and drums. */
+  scoreStep({ song, duck, out, rate }, n, t, len) {
+    const { steps, intro } = scoreOf(song), s = steps[n % steps.length], up = 12 * Math.log2(rate);
+    if (s.drum === 'k') { this.tone(out, 'sine', 150, 42, t, 0.24, 0.9); duck.gain.setValueAtTime(0.5, t); duck.gain.linearRampToValueAtTime(1, t + 0.15); }
+    if (s.drum === 's' && n >= intro) this.hiss(out, t, 0.14, 0.34, 1900);
+    if (s.drum === 'h' && n >= intro) this.hiss(out, t, 0.04, 0.14, 7500);
+    if (s.bass) for (const [i, note] of s.bass.notes.entries()) { const low = i === s.bass.notes.length - 1; this.synth(duck, low ? 'sawtooth' : 'triangle', note + up, t, len * Math.min(s.bass.len, 6) * 0.95, low ? 0.27 : 0.15, low ? 700 : 1800); }
+    if (s.tune) for (const note of s.tune.notes) { const dur = len * s.tune.len * 0.95 + 0.05, vol = 0.15 / Math.sqrt(s.tune.notes.length); this.synth(duck, 'square', note + up, t, dur, vol, 3400); this.synth(duck, 'sawtooth', note + 0.08 + up, t, dur, vol * 0.7, 4200); }
   },
   /* The menu: a warm chord for each bar, a slow bass, and a bell-like tune with an echo. */
   softStep({ song, out }, n, t, len) {
@@ -168,6 +320,11 @@ const Sound = {
     if (name === 'teleport') this.tone(b, 'square', 1400, 300, t, 0.12, 0.2);
     if (name === 'die') { this.hiss(b, t, 0.38, 0.8, 500); this.tone(b, 'sawtooth', 320, 40, t, 0.4, 0.45); }
     if (name === 'win') [0, 4, 7, 12, 16].forEach((n, i) => this.tone(b, 'triangle', 523 * 2 ** (n / 12), 523 * 2 ** (n / 12), t + i * 0.09, 0.5, 0.35));
+    if (name === 'shrink') { this.tone(b, 'triangle', 500, 1500, t, 0.22, 0.35); this.tone(b, 'sine', 1000, 2400, t + 0.05, 0.16, 0.2); }
+    if (name === 'grow') { this.tone(b, 'triangle', 1100, 320, t, 0.26, 0.4); this.tone(b, 'sine', 220, 110, t + 0.04, 0.24, 0.35); }
+    if (name === 'faster') { this.tone(b, 'sawtooth', 260, 1300, t, 0.26, 0.16); this.hiss(b, t, 0.28, 0.22, 3000); }
+    if (name === 'slower') { this.tone(b, 'sawtooth', 900, 200, t, 0.32, 0.16); this.hiss(b, t, 0.2, 0.12, 1400); }
+    if (name === 'check') [0, 7, 12].forEach((n, i) => this.tone(b, 'triangle', 660 * 2 ** (n / 12), 660 * 2 ** (n / 12), t + i * 0.07, 0.3, 0.3));
     if (name === 'lens') { this.tone(b, 'sine', 420, 60, t, 0.9, 0.4); this.hiss(b, t, 0.7, 0.12, 1200); }
     // the editor
     if (name === 'place') { this.tone(b, 'triangle', 640, 860, t, 0.07, 0.2); this.hiss(b, t, 0.025, 0.12, 4000); }

@@ -77,19 +77,35 @@ const Online = {
   /* What strangers post is not trusted: anything that is not a proper level is left out. */
   read(d) {
     const f = d.fields || {}, text = k => String(f[k]?.stringValue ?? ''), l = { id: d.name.split('/').pop(), at: f.createdAt?.timestampValue, uid: text('uid'), name: text('name').slice(0, 40) || 'Untitled', author: text('author').slice(0, 20) || 'Someone' };
+    const tier = k => { const n = Number(f[k]?.integerValue); return Number.isInteger(n) && n >= 1 && n <= TIERS.length ? n : 0; };
+    l.suggested = tier('suggested'); l.rated = tier('difficulty');   // what the poster chose, and what the owner of the game decided
     try { l.level = decodeLevel(text('code')); } catch (e) { /* not a level */ }
     return l;
   },
-  fields(name, author, code) { return { name: { stringValue: name }, author: { stringValue: author }, code: { stringValue: code }, uid: { stringValue: this.uid } }; },
-  async post(name, author, code) {
+  fields(name, author, code, tier) { return { ...(tier && { suggested: { integerValue: String(tier) } }), name: { stringValue: name }, author: { stringValue: author }, code: { stringValue: code }, uid: { stringValue: this.uid } }; },
+  async post(name, author, code, tier) {
     await this.token();
     const id = this.newId();
-    await this.commit({ update: { name: `${this.root}/levels/${id}`, fields: this.fields(name, author, code) }, updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }], currentDocument: { exists: false } });
+    await this.withTier(tier, t => this.commit({ update: { name: `${this.root}/levels/${id}`, fields: this.fields(name, author, code, t) }, updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }], currentDocument: { exists: false } }));
     return { id, uid: this.uid };
   },
-  async update(id, name, author, code) {
+  async update(id, name, author, code, tier) {
     await this.token();
-    await this.change(id, { update: { name: `${this.root}/levels/${id}`, fields: this.fields(name, author, code) }, updateMask: { fieldPaths: ['name', 'author', 'code', 'uid'] }, currentDocument: { exists: true } });
+    await this.withTier(tier, t => this.change(id, { update: { name: `${this.root}/levels/${id}`, fields: this.fields(name, author, code, t) }, updateMask: { fieldPaths: ['name', 'author', 'code', 'uid', ...(t ? ['suggested'] : [])] }, currentDocument: { exists: true } }));
+  },
+  /* A server whose rules are from before difficulties turns them down: then the level goes without. */
+  async withTier(tier, send) { try { return await send(tier); } catch (e) { if (!tier || e.code !== 'PERMISSION_DENIED') throw e; return send(0); } },
+  /* Is this browser's account the owner of the game's? It is if the server has a document admins/{uid}. */
+  owner: false,
+  async checkOwner() {
+    if (!this.ready || !this.uid || this.owner) return this.owner;
+    try { this.owner = !!await this.get('admins/' + this.uid, 20000, await this.token()); } catch (e) { /* the rules do not know about owners yet, or there is no connection */ }
+    return this.owner;
+  },
+  /* Only the owner may: decide a level's difficulty, or 0 to leave it open again. */
+  async rate(id, tier) {
+    await this.token();
+    await this.change(id, { update: { name: `${this.root}/levels/${id}`, fields: tier ? { difficulty: { integerValue: String(tier) } } : {} }, updateMask: { fieldPaths: ['difficulty'] }, currentDocument: { exists: true } });
   },
   async remove(id) { try { await this.change(id, { delete: `${this.root}/levels/${id}` }); } catch (e) { if (e.code !== 'NOT_FOUND') throw e; } },
   /* The rules answer "not allowed" for a level that no longer exists, so look before passing that on. */
@@ -114,8 +130,8 @@ const Online = {
     s.good = !!decodeSong('u' + s.id + '~' + s.beats).id && s.seconds > 0 && s.parts >= 1 && s.parts <= 5;
     return s;
   },
-  async get(path, wait) {
-    const [r] = await this.ask(`https://firestore.googleapis.com/v1/${this.root}:batchGet`, { documents: [`${this.root}/${path}`] }, null, wait);
+  async get(path, wait, token = null) {
+    const [r] = await this.ask(`https://firestore.googleapis.com/v1/${this.root}:batchGet`, { documents: [`${this.root}/${path}`] }, token, wait);
     return r?.found || null;
   },
   async song(id, wait) {
