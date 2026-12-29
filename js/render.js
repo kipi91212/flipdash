@@ -12,6 +12,18 @@ const THEMES = {
   ember:    { name: 'Ember',    sky: ['#2b0b3f', '#a3123f', '#ff7a2f'], sun: '#ffd58a', hills: ['#8f1a45', '#5d0f3d', '#360a2e'], ground: ['#2f0828', '#140313'], block: ['#6a1238', '#2c0822'], edge: '#ffc58f', hot: '#ff6a2b' }
 };
 
+/* Backgrounds a level can have; the key is stored in level codes. sky: a colour its sky is mixed with, and how
+ * much. sun: what hangs in it. floats: squares drifting past. How each one is drawn is in buildScenery. */
+const SCENES = {
+  peaks:   { name: 'Peaks',   sun: 'disc', floats: true },
+  city:    { name: 'City',    sun: 'disc', sky: ['#14052e', 0.22] },
+  forest:  { name: 'Forest',  sun: 'disc' },
+  clouds:  { name: 'Clouds',  sun: 'disc', sky: ['#ffffff', 0.14] },
+  cave:    { name: 'Cave',    sun: '', sky: ['#0a0214', 0.5] },
+  circuit: { name: 'Circuit', sun: 'stripes', sky: ['#070318', 0.5] },
+  space:   { name: 'Space',   sun: 'planet', sky: ['#04010f', 0.78], stars: true },
+  plain:   { name: 'Plain',   sun: '' }
+};
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const rgba = (h, a) => `rgba(${hexRgb(h).join()},${a})`;
 const mix = (a, b, t) => { const B = hexRgb(b); return '#' + hexRgb(a).map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
@@ -32,6 +44,8 @@ function tintTheme(c) {
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
+const KEY_COLORS = { up: '#2be8bb', down: '#ff8ac2', right: '#8dff9f' };   // for paths
+const VARIED = ['t', 's', 'b'];   // designs with more than one version
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 class Renderer {
@@ -53,8 +67,10 @@ class Renderer {
     this.sceneries.clear();
   }
 
-  setTheme(key) {
+  setTheme(key, scene = 'peaks') {
     if (!Object.hasOwn(THEMES, key)) key = 'sunburst';
+    if (!Object.hasOwn(SCENES, scene)) scene = 'peaks';
+    if (this.scene !== scene) { this.scene = scene; this.sceneries.clear(); }
     if (this.themeKey === key) return;
     this.themeKey = key; this.theme = THEMES[key];
     this.sprites.clear(); this.sceneries.delete('');
@@ -109,51 +125,121 @@ class Renderer {
         }
       }
     });
-    const sky = this.ctx.createLinearGradient(0, 0, 0, this.h * 0.8);
-    t.sky.forEach((c, i) => sky.addColorStop(i / 2, c));
+    const scene = SCENES[this.scene], sky = this.ctx.createLinearGradient(0, 0, 0, this.h * 0.8);
+    t.sky.forEach((c, i) => sky.addColorStop(i / 2, scene.sky ? mix(c, ...scene.sky) : c));
+    /* Pieces set side by side until the picture is full, which then repeats without a seam. */
+    const random = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const row = (g, rnd, lo, hi, paint) => { let x = 0; while (x < W - 1) { let w = (lo + rnd() * (hi - lo)) * k; if (W - x - w < lo * k) w = W - x; paint(x, w); x += w; } };
+    const down = (g, color, top) => { const f = g.createLinearGradient(0, top, 0, H); f.addColorStop(0, mix(color, t.sun, 0.14)); f.addColorStop(0.55, color); f.addColorStop(1, mix(color, t.ground[0], 0.4)); return f; };
+    const towers = (color, seed, lo, hi, lit) => layer(g => {
+      const rnd = random(seed);
+      row(g, rnd, 46, 120, (x, w) => {
+        const h = (lo + rnd() * (hi - lo)) * H, y = H - h, kind = rnd(); g.fillStyle = down(g, color, y); g.fillRect(x, y, w + 1, h);
+        g.fillStyle = rgba(t.sun, 0.35); g.fillRect(x, y, w, 3 * k);
+        if (kind < 0.3) { g.fillStyle = color; g.fillRect(x + w * 0.2, y - 16 * k, w * 0.6, 17 * k); } else if (kind < 0.5) { g.fillStyle = color; g.fillRect(x + w * 0.48, y - 44 * k, 4 * k, 45 * k); g.fillStyle = t.hot; g.fillRect(x + w * 0.48 - k, y - 48 * k, 6 * k, 6 * k); }
+        if (lit) for (let r = y + 14 * k; r < H - 8 * k; r += 20 * k) for (let c = x + 9 * k; c < x + w - 14 * k; c += 16 * k) if (rnd() < 0.42) { g.fillStyle = rgba(t.sun, 0.25 + rnd() * lit); g.fillRect(c, r, 8 * k, 11 * k); }
+      });
+    });
+    const pines = (color, seed, lo, hi, n) => layer(g => {
+      const rnd = random(seed); g.fillStyle = color; g.fillRect(0, H * 0.93, W, H * 0.07);
+      for (let i = 0; i < n; i++) {
+        const h = (lo + rnd() * (hi - lo)) * H, w = h * (0.42 + rnd() * 0.14), x = (i + rnd() * 0.7) / n * W, y = H - h;
+        for (const dx of [-W, 0, W]) for (let j = 0; j < 4; j++) {   // four skirts, each with a lit left side
+          const a = y + h * j * 0.2, b = y + h * (0.36 + j * 0.2), q = w * (0.22 + j * 0.1), X = x + dx;
+          g.fillStyle = mix(color, t.ground[0], 0.12 + j * 0.06); g.beginPath(); g.moveTo(X, a); g.lineTo(X + q, b); g.lineTo(X - q, b); g.fill();
+          g.fillStyle = mix(color, t.sun, 0.2 - j * 0.03); g.beginPath(); g.moveTo(X, a); g.lineTo(X - q * 0.15, b); g.lineTo(X - q, b); g.fill();
+        }
+      }
+    });
+    const puffs = (color, seed, base, n) => layer(g => {
+      const rnd = random(seed), blobs = Array.from({ length: n }, (_, i) => [(i + rnd() * 0.4) / n * W, H * (1 - base) - rnd() * H * 0.08, (0.13 + rnd() * 0.1) * H]);
+      for (const [c, up, grow] of [[mix(color, '#ffffff', 0.45), 0, 1], [color, 9 * k, 0.97]]) { g.fillStyle = c; for (const [x, y, r] of blobs) for (const dx of [-W, 0, W]) { g.beginPath(); g.arc(x + dx, y + up, r * grow, 0, 7); g.fill(); } g.fillRect(0, H * (1 - base) + up, W, H); }
+      const f = g.createLinearGradient(0, H * (1 - base), 0, H); f.addColorStop(0, rgba(t.hills[1], 0)); f.addColorStop(1, rgba(t.hills[1], 0.55)); g.globalCompositeOperation = 'source-atop'; g.fillStyle = f; g.fillRect(0, 0, W, H);
+    });
+    const flip = c => { const d = newCanvas(W, H), g = d.getContext('2d'); g.translate(0, H); g.scale(1, -1); g.drawImage(c, 0, 0); return d; };
+    const boards = (color, seed, lo, hi) => layer(g => {   // panels with glowing traces that end in a dot
+      const rnd = random(seed), neon = mix(t.hot, '#ffffff', 0.25);
+      row(g, rnd, 90, 190, (x, w) => {
+        const h = (lo + rnd() * (hi - lo)) * H, y = H - h; g.fillStyle = down(g, color, y); g.beginPath(); g.moveTo(x + 3 * k, H); g.lineTo(x + 3 * k, y + 16 * k); g.lineTo(x + 19 * k, y); g.lineTo(x + w - 3 * k, y); g.lineTo(x + w - 3 * k, H); g.fill();
+        g.strokeStyle = rgba(neon, 0.5); g.lineWidth = 2.5 * k; g.stroke();
+        for (let i = 0; i < 3; i++) {
+          const X = x + w * (0.25 + i * 0.24), top = y + h * (0.12 + rnd() * 0.3), turn = top + 30 * k + rnd() * h * 0.2, dx = (rnd() < 0.5 ? -1 : 1) * 12 * k; g.strokeStyle = rgba(i % 2 ? t.sun : neon, 0.55); g.lineWidth = 3 * k;
+          g.beginPath(); g.moveTo(X, top); g.lineTo(X, turn); g.lineTo(X + dx, turn + 12 * k); g.lineTo(X + dx, H); g.stroke(); g.fillStyle = i % 2 ? t.sun : neon; g.beginPath(); g.arc(X, top, 5 * k, 0, 7); g.fill();
+        }
+      });
+    });
+    const craters = (color, base, amp, seed) => { const c = hills(color, base, amp, seed), g = c.getContext('2d'), rnd = random(seed * 971 | 1); g.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 26; i++) { const x = rnd() * W, y = H * (1 - base * 0.9 + rnd() * base * 0.8), r = (10 + rnd() * 26) * k; g.fillStyle = rgba(t.ground[1], 0.4); g.beginPath(); g.ellipse(x, y, r, r * 0.42, 0, 0, 7); g.fill(); g.fillStyle = rgba(t.sun, 0.16); g.beginPath(); g.ellipse(x, y + r * 0.12, r * 0.84, r * 0.3, 0, 0, 7); g.fill(); } return c; };
+    const h = t.hills, layers = {
+      peaks: null,
+      city: () => [[towers(mix(h[0], t.sky[1], 0.35), 31, 0.35, 0.85, 0), 0.05, 0.05, 1.2], [towers(h[1], 57, 0.25, 0.75, 0.45), 0.13, 0.1, 1.05], [towers(mix(h[2], INK, 0.35), 93, 0.12, 0.5, 0.75), 0.26, 0.18, 0.95]],
+      forest: () => [[hills(h[0], 0.45, 0.16, 2.2), 0.05, 0.05, 1.15], [pines(h[1], 41, 0.35, 0.75, 17), 0.14, 0.1, 1], [pines(mix(h[2], INK, 0.15), 87, 0.25, 0.6, 21), 0.27, 0.18, 0.95]],
+      clouds: () => [[puffs(mix(h[0], '#ffffff', 0.55), 11, 0.5, 14), 0.05, 0.05, 1.15], [puffs(mix(h[0], '#ffffff', 0.35), 23, 0.3, 13), 0.13, 0.1, 1], [puffs(mix(h[0], '#ffffff', 0.12), 37, 0.14, 12), 0.25, 0.18, 0.9]],
+      cave: () => { const c = mix(h[1], INK, 0.35), d = mix(h[2], INK, 0.5); return [[spires(mix(h[0], INK, 0.35), 19), 0.06, 0.05, 1.15], [flip(spires(c, 53)), 0.1, 0.07, 0.8, true], [spires(c, 77), 0.15, 0.1, 0.9], [flip(spires(d, 29)), 0.24, 0.16, 0.55, true], [hills(d, 0.2, 0.13, 4.1), 0.27, 0.18, 0.95]]; },
+      circuit: () => [[boards(mix(h[0], '#070318', 0.55), 13, 0.4, 0.85), 0.06, 0.05, 1.15], [boards(mix(h[1], '#070318', 0.6), 47, 0.22, 0.62), 0.15, 0.1, 1], [boards(mix(h[2], '#070318', 0.6), 71, 0.1, 0.34), 0.28, 0.18, 0.95]],
+      space: () => [[craters(mix(h[1], '#04010f', 0.45), 0.24, 0.1, 1.7), 0.1, 0.08, 1], [craters(mix(h[2], '#04010f', 0.5), 0.13, 0.07, 4.4), 0.24, 0.18, 0.95]],
+      plain: () => []
+    }[this.scene]?.();
     return {
       sky,
-      layers: [[hills(t.hills[0], 0.42, 0.2, 1.3), 0.06, 0.05, 1.15], [spires(t.hills[1], 77), 0.14, 0.1, 0.95], [hills(t.hills[2], 0.2, 0.13, 4.1), 0.26, 0.18, 0.95]],
+      layers: layers || [[hills(t.hills[0], 0.42, 0.2, 1.3), 0.06, 0.05, 1.15], [spires(t.hills[1], 77), 0.14, 0.1, 0.95], [hills(t.hills[2], 0.2, 0.13, 4.1), 0.26, 0.18, 0.95]],
       floaters: Array.from({ length: 9 }, (_, i) => ({ x: i * 173 + (i * 71) % 90, y: 0.12 + ((i * 37) % 50) / 100, r: 14 + (i * 29) % 40, spin: (i % 2 ? 1 : -1) * (0.1 + (i % 3) * 0.08) }))
     };
   }
 
   background(time, pulse, scroll = this.camX) {
-    const { ctx, w, h } = this, looks = this.looks(), S = looks[0], sun = this.blend(looks, t => t.sun), unit = this.dpr * 60, horizon = Math.min(h * 1.2, this.sy(0));
+    const { ctx, w, h } = this, looks = this.looks(), S = looks[0], sun = this.blend(looks, t => t.sun), unit = this.dpr * 60; let horizon = Math.min(h * 1.2, this.sy(0));
     ctx.globalAlpha = 1;
     for (const l of looks) { ctx.globalAlpha = l.k; ctx.fillStyle = l.sky; ctx.fillRect(0, 0, w, h); }
     ctx.globalAlpha = 1;
     // sun
-    const R = Math.min(w, h) * 0.27, sunX = w * 0.74 - (scroll * unit * 0.012) % (w * 2), sunY = h * 0.36 + this.camY * unit * 0.03;
-    ctx.fillStyle = rgba(sun, 0.16); for (const m of [1.75, 1.35]) { ctx.beginPath(); ctx.arc(sunX, sunY, R * (m + pulse * 0.07), 0, 7); ctx.fill(); }
-    ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(sunX, sunY, R, 0, 7); ctx.fill();
+    const scene = SCENES[this.scene], still = calmMotion.matches; if (this.bare) horizon = Math.max(horizon, h);
+    if (scene.stars) for (let i = 0; i < 110; i++) {   // the nearer ones pass a little faster
+      const near = i % 3, span = w + 40, x = ((((i * 7919) % 1000) / 1000 * span - scroll * unit * (0.01 + near * 0.012)) % span + span) % span - 20, y = ((i * 6151) % 1000) / 1000 * h, r = (0.7 + near * 0.55) * this.dpr;
+      ctx.globalAlpha = still ? 0.7 : 0.45 + 0.4 * Math.sin(time * (1 + near) + i); ctx.fillStyle = i % 7 ? '#ffffff' : sun; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+    const R = Math.min(w, h) * (scene.sun === 'planet' ? 0.19 : 0.27), sunX = w * 0.74 - (scroll * unit * 0.012) % (w * 2), sunY = h * 0.36 + this.camY * unit * 0.03;
+    if (scene.sun) {
+      ctx.fillStyle = rgba(sun, scene.sun === 'planet' ? 0.07 : 0.16); for (const m of [1.75, 1.35]) { ctx.beginPath(); ctx.arc(sunX, sunY, R * (m + pulse * 0.07), 0, 7); ctx.fill(); }
+      ctx.save(); ctx.beginPath(); ctx.arc(sunX, sunY, R, 0, 7); if (scene.sun === 'disc') { ctx.fillStyle = sun; ctx.fill(); } else ctx.clip();
+      if (scene.sun === 'stripes') { ctx.fillStyle = sun; let y = sunY - R; for (let i = 0; i < 9; i++) { const band = R * (0.34 - i * 0.022), cut = i * R * 0.018; ctx.fillRect(sunX - R, y, R * 2, band - cut); y += band; } }
+      if (scene.sun === 'planet') {
+        const body = this.blend(looks, t => t.hot), deep = this.blend(looks, t => t.hills[2]), f = ctx.createLinearGradient(sunX - R, sunY - R, sunX + R * 0.8, sunY + R); f.addColorStop(0, mix(body, '#ffffff', 0.45)); f.addColorStop(0.5, body); f.addColorStop(1, deep); ctx.fillStyle = f; ctx.fillRect(sunX - R, sunY - R, R * 2, R * 2);
+        ctx.translate(sunX, sunY); ctx.rotate(-0.3); ctx.fillStyle = rgba(deep, 0.3); for (const [y, q] of [[-0.55, 0.13], [-0.15, 0.2], [0.35, 0.12]]) ctx.fillRect(-R, y * R, R * 2, q * R);
+      }
+      ctx.restore();
+      if (scene.sun === 'planet') { ctx.save(); ctx.translate(sunX, sunY); ctx.rotate(-0.3); for (const [m, q, a] of [[1.75, 0.09, 0.85], [1.5, 0.05, 0.5]]) { ctx.strokeStyle = rgba(sun, a); ctx.lineWidth = R * q; ctx.beginPath(); ctx.ellipse(0, 0, R * m, R * m * 0.24, 0, -0.42, Math.PI + 0.42); ctx.stroke(); } ctx.restore(); }   // the ring, open where it passes behind
+    }
     // floating squares
     ctx.lineWidth = 3 * this.dpr; ctx.strokeStyle = rgba(sun, 0.42); ctx.fillStyle = rgba(sun, 0.12);
     const span = 9 * 173 * this.dpr;
-    for (const f of S.floaters) {
+    if (scene.floats) for (const f of S.floaters) {
       const x = (((f.x * this.dpr - scroll * unit * 0.1) % span) + span) % span - 60 * this.dpr, r = f.r * this.dpr * (1 + pulse * 0.12);
       if (x > w + r) continue;
       ctx.save(); ctx.translate(x, f.y * h); ctx.rotate(calmMotion.matches ? f.x : time * f.spin + f.x); ctx.fillRect(-r / 2, -r / 2, r, r); ctx.strokeRect(-r / 2, -r / 2, r, r); ctx.restore();
     }
     // land
     for (let i = 0; i < S.layers.length; i++) {
-      const [img, px, py, size] = S.layers[i];
-      const H = Math.min(h * 0.62, 460 * this.dpr) * size, W = H * img.width / img.height, y = horizon - H - this.camY * unit * -py + 2;
+      const [img, px, py, size, hung] = S.layers[i];   // hung: from the top of the screen
+      const H = Math.min(h * 0.62, 460 * this.dpr) * size, W = H * img.width / img.height, y = hung ? Math.min(0, -H * 0.12 + this.camY * unit * py * 0.3) : horizon - H - this.camY * unit * -py + 2;
       for (const l of looks) {
         ctx.globalAlpha = l.k;
         for (let x = -(((scroll * unit * px) % W) + W) % W; x < w; x += W - 1) ctx.drawImage(l.layers[i][0], x, y, W, H);
-        if (y + H < horizon) { ctx.fillStyle = l.t.hills[2]; ctx.fillRect(0, y + H - 1, w, horizon - y - H + 2); }
+        if (!hung && y + H < horizon) { ctx.fillStyle = l.t.hills[2]; ctx.fillRect(0, y + H - 1, w, horizon - y - H + 2); }
       }
       ctx.globalAlpha = 1;
     }
     if (pulse > 0.02) { ctx.globalAlpha = pulse * 0.1; ctx.fillStyle = sun; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
   }
 
-  ground(scroll = 0) {
-    if (this.sy(0) > this.h) return;
-    for (const l of this.looks()) { this.ctx.globalAlpha = l.k; this.paintGround(l.t, scroll); }
+  /* It covers whatever is under it. alpha: less than 1 lets that show through, in the editor. */
+  ground(scroll = 0, alpha = 1) {
+    if (this.bare || this.sy(0) > this.h) return;
+    for (const l of this.looks()) { this.ctx.globalAlpha = l.k * alpha; this.paintGround(l.t, scroll); }
     this.ctx.globalAlpha = 1;
   }
+  /* Draw something only where the ground is. */
+  below(paint) { const c = this.ctx, y = Math.max(0, this.sy(0)); if (y >= this.h) return; c.save(); c.beginPath(); c.rect(0, y, this.w, this.h - y); c.clip(); paint(); c.restore(); }
   paintGround(t, scroll) {
     const { ctx, w, h, s } = this, y = this.sy(0);
     const g = ctx.createLinearGradient(0, y, 0, y + s * 3.4);
@@ -186,7 +272,7 @@ class Renderer {
       const q = slopeShape(o.t, o.r), right = q.corner === 0 || q.corner === 3;   // sides as below: 1 up, 2 right, 4 down, 8 left
       for (let i = 0; i < q.w; i++) for (let j = 0; j < q.h; j++) at.set((o.x + i) + ',' + (o.y + j), { o, sides: ((q.g > 0 ? j === 0 : j === q.h - 1) ? (q.g > 0 ? 4 : 1) : 0) | ((right ? i === q.w - 1 : i === 0) ? (right ? 2 : 8) : 0) });
     }
-    const wall = (x, y, side, o) => { const n = at.get(x + ',' + y); return !!n && n.o.m === o.m && !!(n.sides & side); };
+    const wall = (x, y, side, o) => { const n = at.get(x + ',' + y); return !!n && n.o.m === o.m && n.o.k === o.k && !!(n.sides & side); };
     cols.movers = [];   // drawn wherever their movement has taken them
     cols.pits = pitSpans(objects);
     // screen directions clockwise from up: up, right, down, left
@@ -194,13 +280,13 @@ class Renderer {
     objects.forEach(o => {
       let m = 255;   // bits 1-8: open sides (up, right, down, left); 16-128: open diagonals (up-right, down-right, down-left, up-left)
       if (o.t === 'block') { m = 0; dirs.forEach(([dx, dy], i) => { if (!wall(o.x + dx, o.y + dy, 1 << (i + 2) % 4, o)) m |= 1 << i; });
-        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (!n || n.t === 'slab' || n.m !== o.m) m |= 16 << i; }); }
+        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([dx, dy], i) => { const n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (!n || n.t === 'slab' || n.m !== o.m || n.k !== o.k) m |= 16 << i; }); }
       if (TYPES[o.t].kind === 'slope') {   // 1: its level side is open, 2: its upright side is
         const q = slopeShape(o.t, o.r), right = q.corner === 0 || q.corner === 3, y = q.g > 0 ? o.y - 1 : o.y + q.h, x = right ? o.x + q.w : o.x - 1; m = 0;
         for (let i = 0; i < q.w; i++) if (!wall(o.x + i, y, q.g > 0 ? 1 : 4, o)) m |= 1;
         for (let j = 0; j < q.h; j++) if (!wall(x, o.y + j, right ? 8 : 2, o)) m |= 2;
       }
-      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (n && n.t === 'slab' && n.r === o.r && n.m === o.m) m &= ~(1 << i); }
+      if (o.t === 'slab') for (const i of [1, 3]) { const [dx, dy] = dirs[(i + o.r) % 4], n = at.get((o.x + dx) + ',' + (o.y + dy))?.o; if (n && n.t === 'slab' && n.r === o.r && n.m === o.m && n.k === o.k) m &= ~(1 << i); }
       if (motion(o.m)) { if (TYPES[o.t].kind !== 'pit') { cols.movers.push({ o, m }); return; } }
       const x = Math.floor(o.x);
       if (!cols.has(x)) cols.set(x, []);
@@ -214,12 +300,13 @@ class Renderer {
     if (!this.sprites.has(key)) { const c = newCanvas(this.s, this.s); this.paintTag(c.getContext('2d'), this.s, t === 'pit' ? 1 : -1); this.sprites.set(key, c); }
     return this.sprites.get(key);
   }
-  sprite(t, r, m) {
-    const key = t + r + '.' + m + '.' + this.s;
+  /* k: its design, v: which of a few versions of that, so that rows do not all look the same */
+  sprite(t, r, m, k = '', v = 0) {
+    const key = t + r + '.' + m + '.' + this.s + k + v;
     let c = this.sprites.get(key);
     if (!c) {
-      if (this.sprites.size > 500) this.sprites.clear();
-      c = this.paintSprite(t, r, m, this.s, this.theme);
+      if (this.sprites.size > 800) this.sprites.clear();
+      c = k ? this.paintStyled(t, r, m, this.s, this.theme, k, v) : this.paintSprite(t, r, m, this.s, this.theme);
       this.sprites.set(key, c);
     }
     return c;
@@ -389,6 +476,62 @@ class Renderer {
     g.lineCap = g.lineJoin = 'round';
     for (const [c, w] of [[INK, 0.2], ['#fff', 0.09]]) { g.strokeStyle = c; g.lineWidth = s * w; g.beginPath(); g.moveTo(x, s * 0.08); g.lineTo(x, s * 0.92); g.moveTo(x, s * 0.26); g.lineTo(x + d * s * 0.42, s * 0.26); g.moveTo(x + d * s * 0.27, s * 0.12); g.lineTo(x + d * s * 0.42, s * 0.26); g.lineTo(x + d * s * 0.27, s * 0.4); g.stroke(); }
   }
+  /* A block, slope or spike in one of the other designs: a shape, what fills it, and its open edges. */
+  paintStyled(t, r, m, s, th, k, v) {
+    const slope = TYPES[t].kind === 'slope', spike = TYPES[t].kind === 'hazard', c = newCanvas(s * (slope ? 4 : 2), s * (slope ? 4 : 2)), g = c.getContext('2d'), shape = new Path2D(), edges = [];
+    let w = s, h = t === 'slab' ? s / 2 : s;
+    const edge = (a, b, nx, ny) => edges.push([a, b, nx, ny]), trace = list => { for (const p of list) shape.lineTo(...p); shape.closePath(); };
+    if (slope) {
+      const q = slopeShape(t, r); w = q.w * s; h = q.h * s; g.translate(s * 1.5, s * 2.5 - h);
+      const box = [[w, h], [0, h], [0, 0], [w, 0]], P = box[q.corner], A = box[(q.corner + 1) % 4], B = box[(q.corner + 3) % 4], len = Math.hypot(w, h), level = A[1] === P[1] ? A : B, upright = level === A ? B : A;
+      trace([P, A, B]); edge(A, B, (P[0] ? -1 : 1) * h / len, (P[1] ? -1 : 1) * w / len); if (m & 1) edge(P, level, 0, P[1] ? 1 : -1); if (m & 2) edge(P, upright, P[0] ? 1 : -1, 0);
+    } else {
+      g.translate(s, s); if (t !== 'block') g.rotate(r * Math.PI / 2); g.translate(-s / 2, -s / 2);
+      if (spike) { const top = t === 'spike' ? 0.05 : 0.5, l = t === 'spike' ? 0.05 : 0.1, A = [l * s, s * 0.98], T = [s / 2, top * s], B = [(1 - l) * s, s * 0.98], n = Math.hypot(T[0] - A[0], A[1] - T[1]), nx = (A[1] - T[1]) / n, ny = (T[0] - A[0]) / n; trace([A, T, B]); edge(A, T, -nx, -ny); edge(T, B, nx, -ny); }
+      else { trace([[0, 0], [w, 0], [w, h], [0, h]]); if (m & 1) edge([0, 0], [w, 0], 0, -1); if (m & 2) edge([w, 0], [w, h], 1, 0); if (m & 4) edge([0, h], [w, h], 0, 1); if (m & 8) edge([0, 0], [0, h], -1, 0); }
+    }
+    let seed = 71 + v * 137; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, line = (a, b) => { g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); };
+    const neon = mix(th.hot, '#ffffff', 0.18), look = {
+      t: { rim: neon, wide: 0.075, glow: [neon, 0.55, 0.36] }, m: { rim: mix(th.block[0], th.edge, 0.72), wide: 0.045 }, s: { rim: '#aab4ff', wide: 0.055, glow: ['#7c6bff', 0.38, 0.3] },
+      b: { rim: mix(th.edge, th.block[0], 0.12), wide: 0.075 }, c: { rim: '#ffffff', wide: 0.05, glow: [mix(th.hot, '#ffffff', 0.5), 0.3, 0.26] }, p: { rim: '#eef2f7', wide: 0.07 }
+    }[k];
+    if (look.glow) { const [col, a, d] = look.glow; for (const [p, q, nx, ny] of edges) { const f = g.createLinearGradient(p[0], p[1], p[0] + nx * d * s, p[1] + ny * d * s); f.addColorStop(0, rgba(col, a)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.lineTo(q[0] + nx * d * s, q[1] + ny * d * s); g.lineTo(p[0] + nx * d * s, p[1] + ny * d * s); g.fill(); } }
+    g.save(); g.clip(shape); const fill = f => { g.fillStyle = f; g.fillRect(0, 0, w, h); }, cells = paint => { for (let i = 0; i < w; i += s) for (let j = 0; j < h; j += s) { g.save(); g.translate(i, j); paint(); g.restore(); } };
+    if (k === 't') {   // a dark board with glowing traces
+      fill(mix(th.block[1], '#060713', 0.62)); g.lineCap = g.lineJoin = 'round';
+      if (!spike) cells(() => {
+        g.strokeStyle = rgba(neon, 0.1); g.lineWidth = s * 0.02; for (const q of [0.25, 0.5, 0.75]) { line([q * s, 0], [q * s, s]); line([0, q * s], [s, q * s]); }
+        for (const pts of [[[0, 0.25], [0.3, 0.25], [0.5, 0.45], [0.5, 0.7]], [[1, 0.5], [0.75, 0.5], [0.5, 0.75], [0.25, 0.75]], [[0.25, 1], [0.25, 0.6], [0.6, 0.25], [0.8, 0.25]]].filter((_, i) => i === v || i === (v + 1) % 3 && v)) {
+          g.strokeStyle = rgba(neon, 0.22); g.lineWidth = s * 0.12; g.beginPath(); for (const p of pts) g.lineTo(p[0] * s, p[1] * s); g.stroke(); g.strokeStyle = rgba(neon, 0.8); g.lineWidth = s * 0.035; g.stroke();
+          const e = pts.at(-1); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(e[0] * s, e[1] * s, s * 0.05, 0, 7); g.fill();
+        }
+      });
+      else { const f = g.createLinearGradient(0, s, 0, 0); f.addColorStop(0, rgba(neon, 0.75)); f.addColorStop(0.7, rgba(neon, 0)); fill(f); }
+    } else if (k === 'm') fill(spike ? mix(th.hot, th.block[0], 0.25) : th.block[0]);
+    else if (k === 's') {   // a window on the night sky
+      fill('#120b36'); cells(() => {
+        for (const col of ['#5b3bd6', '#c13fb4']) { const x = (0.3 + rnd() * 0.4) * s, y = (0.3 + rnd() * 0.4) * s, f = g.createRadialGradient(x, y, 0, x, y, s * 0.3); f.addColorStop(0, rgba(col, 0.42)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.fillRect(0, 0, s, s); }
+        for (let i = 0; i < 9; i++) { const q = s * (0.012 + rnd() * 0.02); g.fillStyle = rgba(i % 4 ? '#ffffff' : '#ffe08a', 0.5 + rnd() * 0.5); g.beginPath(); g.arc((0.08 + rnd() * 0.84) * s, (0.08 + rnd() * 0.84) * s, q, 0, 7); g.fill(); }
+        const x = (0.25 + rnd() * 0.5) * s, y = (0.25 + rnd() * 0.5) * s; g.fillStyle = '#ffffff'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, q = s * (i % 2 ? 0.018 : 0.085); g.lineTo(x + Math.sin(a) * q, y - Math.cos(a) * q); } g.fill();
+      });
+      if (spike) { const f = g.createLinearGradient(0, s, 0, 0); f.addColorStop(0, 'rgba(255,95,210,.7)'); f.addColorStop(0.8, 'rgba(255,95,210,0)'); fill(f); }
+    } else if (k === 'b') {
+      const brick = mix(th.block[0], th.hot, 0.22); fill(mix(th.block[1], INK, 0.45)); cells(() => { for (let i = 0; i < 4; i++) for (let j = -1; j < 3; j++) { g.fillStyle = mix(brick, (i * 3 + j * 5 + v) % 3 ? th.block[1] : th.edge, [0.05, 0.2, 0.12][(i + j + 3) % 3]); g.fillRect((j + (i % 2) * 0.5) * s * 0.5 + s * 0.018, (i + 0.07) * s / 4, s * 0.464, s * 0.215); } });
+    } else if (k === 'c') {
+      const base = mix(th.hot, '#ffffff', 0.35); fill(mix(base, th.block[0], 0.35)); cells(() => { for (const [a, col, q] of [[[[0, 0], [0.55, 0.4], [0, 1]], '#ffffff', 0.34], [[[0, 0], [1, 0], [0.55, 0.4]], '#ffffff', 0.55], [[[1, 0], [1, 1], [0.55, 0.4]], th.block[0], 0.35], [[[0, 1], [1, 1], [0.55, 0.4]], th.block[0], 0.6]]) { g.fillStyle = rgba(col, q); g.beginPath(); for (const p of a) g.lineTo(p[0] * s, p[1] * s); g.fill(); } });
+    } else if (k === 'p') {   // riveted plates
+      const steel = mix('#8b97a8', th.block[0], 0.22); fill(steel); cells(() => {
+        const f = g.createLinearGradient(0, 0, s, s); f.addColorStop(0, 'rgba(255,255,255,.4)'); f.addColorStop(0.5, 'rgba(255,255,255,0)'); f.addColorStop(1, rgba(INK, 0.4)); g.fillStyle = f; g.fillRect(0, 0, s, s);
+        g.strokeStyle = rgba(INK, 0.5); g.lineWidth = s * 0.03; g.strokeRect(0, 0, s, s); if (spike) return;
+        for (const x of [0.17, 0.83]) for (const y of t === 'slab' ? [0.25] : [0.17, 0.83]) { g.fillStyle = rgba(INK, 0.55); g.beginPath(); g.arc(x * s, y * s, s * 0.065, 0, 7); g.fill(); g.fillStyle = '#dfe6ee'; g.beginPath(); g.arc((x - 0.012) * s, (y - 0.012) * s, s * 0.042, 0, 7); g.fill(); }
+      });
+      if (spike) { g.fillStyle = rgba(INK, 0.35); g.fillRect(s / 2, 0, s, s); g.fillStyle = rgba(th.hot, 0.6); g.fillRect(0, s * 0.8, s, s * 0.2); }
+    }
+    const lw = Math.max(1.5, s * look.wide * (spike ? 1.25 : 1)); g.lineCap = 'square'; g.strokeStyle = spike && k !== 't' ? '#ffffff' : look.rim; g.lineWidth = lw * 2; for (const [p, q] of edges) line(p, q);
+    if (k === 't') { g.strokeStyle = '#ffffff'; g.lineWidth = lw * 0.7; for (const [p, q] of edges) line(p, q); }
+    if (t === 'block') { g.fillStyle = look.rim; [[w, 0, 1, 2, 16], [w, h, 4, 2, 32], [0, h, 4, 8, 64], [0, 0, 1, 8, 128]].forEach(([x, y, a, b, open]) => { if (!(m & a) && !(m & b) && m & open) g.fillRect(x ? x - lw : 0, y ? y - lw : 0, lw, lw); }); }   // inside corners
+    g.restore(); return c;
+  }
   /* Fill the rows of ground spikes. With `enter` they grow out of the floor at the right edge. */
   pits(spans, enter, hide, at) {
     const { ctx, s } = this;
@@ -396,18 +539,41 @@ class Renderer {
       const mv = at == null ? null : motion(p.m), q = mv ? motionShare(mv, at) : 0, dx = mv ? mv.dx * q : 0, dy = mv ? mv.dy * q : 0, a = Math.max(0, Math.floor(this.x0 - dx) - 1), b = Math.ceil(this.x1 - dx);
       const Y = this.sy(p.y + dy);
       if (Y < -s || Y > this.h + s * 2 || (hide && p.keys.some(k => hide.has(k)))) continue;
-      const under = this.sink(p.y + dy);
       for (let x = Math.max(a, p.x0); x <= Math.min(b, p.x1); x++) {
         const k = enter && !calmMotion.matches ? clamp((this.x1 - x - dx) / 1.4, 0, 1) : 1, c = this.sprite('pit', p.r, x % 3);
         if (k > 0) ctx.drawImage(c, s / 2, s / 2, s, s, this.sx(x + dx), p.r ? Y - s : Y - s * k, s, s * k);
       }
-      if (under) ctx.restore();
     }
   }
-  /* Something that has moved below the ground's surface is hidden there. True: call ctx.restore() after drawing it. */
-  sink(y) {
-    if (y >= -0.001) return false;
-    const c = this.ctx; c.save(); c.beginPath(); c.rect(0, 0, this.w, Math.max(0, this.sy(0))); c.clip(); return true;
+  /* The way through sections of a level (see Tracer in engine.js). look: line, dots or glow. */
+  path(list, look, clicks) {
+    const { ctx, s } = this, a = this.x0 - 1, b = this.x1 + 1, th = this.theme;
+    ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
+    for (const t of list) {
+      const p = t.pts; if (p.length < 2 || p[0][0] > b || p.at(-1)[0] < a) continue;
+      let lo = 0, hi = p.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (p[m][0] < a) lo = m + 1; else hi = m; } lo = Math.max(0, lo - 1);
+      if (look === 'dots') {
+        const gap = 0.55, dots = t.dots?.n === p.length ? t.dots : (() => { const d = [p[0]]; let left = gap; for (let i = 1; i < p.length; i++) { let [x, y] = p[i - 1]; const [X, Y] = p[i]; let len = Math.hypot(X - x, Y - y); while (len >= left) { x += (X - x) * left / len; y += (Y - y) * left / len; len -= left; left = gap; d.push([x, y]); } left -= len; } d.n = p.length; return t.dots = d; })();
+        for (const [r, c] of [[0.12, INK], [0.08, '#ffffff']]) { ctx.fillStyle = c; ctx.beginPath(); for (const [x, y] of dots) if (x >= a && x <= b) { ctx.moveTo(this.sx(x) + r * s, this.sy(y)); ctx.arc(this.sx(x), this.sy(y), r * s, 0, 7); } ctx.fill(); }
+      } else {
+        const line = new Path2D(); for (let i = lo; i < p.length && (i < 1 || p[i - 1][0] <= b); i++) line.lineTo(this.sx(p[i][0]), this.sy(p[i][1]));
+        for (const [w, c, k] of look === 'glow' ? [[0.62, th.hot, 0.16], [0.4, th.hot, 0.3], [0.22, th.sun, 0.75], [0.08, '#ffffff', 1]] : [[0.15, INK, 0.85], [0.075, '#ffffff', 1]]) { ctx.globalAlpha = k; ctx.strokeStyle = c; ctx.lineWidth = w * s; ctx.stroke(line); }
+        ctx.globalAlpha = 1;
+      }
+    }
+    if (clicks) for (const t of list) for (const m of t.marks) {
+      if (m.x1 < a || m.x > b) continue;
+      const X = this.sx(m.x), Y = this.sy(m.y), r = s * 0.3, col = KEY_COLORS[m.dir];
+      if (m.x1 - m.x > 1) { ctx.fillStyle = col; ctx.strokeStyle = INK; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.arc(this.sx(m.x1), this.sy(m.y1), s * 0.13, 0, 7); ctx.fill(); ctx.stroke(); }   // where to let go
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(X, Y, r * 1.25, 0, 7); ctx.fill(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, r, 0, 7); ctx.fill();
+      this.pointer(ctx, m.dir, X, Y, s * 0.17, INK, s * 0.085);
+    }
+    ctx.restore();
+  }
+  /* A small arrow for a key: up, down or right. */
+  pointer(g, dir, x, y, r, color, wide) {
+    g.save(); g.translate(x, y); g.rotate({ up: 0, right: Math.PI / 2, down: Math.PI }[dir]); g.strokeStyle = color; g.lineWidth = wide; g.lineCap = g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(0, r); g.lineTo(0, -r); g.moveTo(-r * 0.75, -r * 0.2); g.lineTo(0, -r); g.lineTo(r * 0.75, -r * 0.2); g.stroke(); g.restore();
   }
   /* A lens: all is dark but a circle around the cube. k: 0 open to 1 closed in, size: its radius then, in
    * blocks, shut: 0 to 1, the last of it closing. */
@@ -512,8 +678,8 @@ class Renderer {
     return c;
   }
   /* Draw an object's sprite centred on square (x, y). */
-  stamp(t, r, m, x, y, scale = 1) {
-    const c = this.sprite(t, r, m), w = c.width * scale, h = c.height * scale;
+  stamp(t, r, m, x, y, scale = 1, k = '') {
+    const c = this.sprite(t, r, m, k, k && VARIED.includes(k) ? Math.abs(Math.floor(x) * 5 + Math.floor(y) * 3) % 3 : 0), w = c.width * scale, h = c.height * scale;
     this.ctx.drawImage(c, this.sx(x) + this.s / 2 - w / 2, this.sy(y) - this.s / 2 - h / 2, w, h);
   }
 
@@ -577,9 +743,7 @@ class Renderer {
         if (Y < -s * 2.5 || Y > this.h + s * 2.5) continue;
         if (spent) ctx.globalAlpha = 0.3;
         if (TYPES[o.t].kind === 'pit') { const c = this.tagSprite(o.t); ctx.drawImage(c, this.sx(o.x), this.sy(o.y + 1)); continue; }
-        const under = this.sink(o.y);
-        this.stamp(o.t, o.r, o.t === 'check' ? (!reached || reached.has(key) ? 1 : 0) : m, o.x, o.y, k2);
-        if (under) { ctx.restore(); if (o.y < -0.6) { ctx.globalAlpha = 1; continue; } }
+        this.stamp(o.t, o.r, o.t === 'check' ? (!reached || reached.has(key) ? 1 : 0) : m, o.x, o.y, k2, o.k);
         if (o.t === 'color') { ctx.save(); ctx.translate(X - s / 2, Y - s / 2); this.paintDrop(ctx, s, o.c); ctx.restore(); }
         if (markers && o.m) { ctx.fillStyle = '#2be8bb'; ctx.strokeStyle = INK; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.moveTo(X + s * 0.26, Y - s * 0.46); ctx.lineTo(X + s * 0.46, Y - s * 0.31); ctx.lineTo(X + s * 0.26, Y - s * 0.16); ctx.closePath(); ctx.fill(); ctx.stroke(); }   // it has a movement
         if (o.t === 'light' && !calmMotion.matches) {   // swells with the music
@@ -738,8 +902,8 @@ class Renderer {
   }
 
   /* Small still pictures for buttons and cards. */
-  icon(canvas, t, r = 0, props) {
-    const d = this.dpr, px = canvas.clientWidth || 44, steep = t === 'steep' || t === 'steep-b', s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : steep ? 0.44 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
+  icon(canvas, t, r = 0, props, k = '') {
+    const d = this.dpr, px = canvas.clientWidth || 44, steep = t === 'steep' || t === 'steep-b', s = Math.round(px * d * (TYPES[t].kind === 'orb' ? 0.56 : steep ? 0.44 : 0.72)), pic = isTall(t) ? this.portalIcon(t, s) : k && canStyle(t) ? this.paintStyled(t, r, 255, s, THEMES.sunburst, k, 0) : this.paintSprite(t, r, 255, s, THEMES.sunburst);
     if (t === 'color' && props) { const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, s / 2, s / 2); this.paintDrop(g, s, props.c); }
     canvas.width = canvas.height = Math.round(px * d);
     const { w, h } = footprint({ t, r });
@@ -747,10 +911,16 @@ class Renderer {
   }
   static miniature(canvas, level) {
     const th = THEMES[Object.hasOwn(THEMES, level.theme) ? level.theme : 'sunburst'], w = canvas.width = Math.round((canvas.clientWidth || 320) * 2), h = canvas.height = Math.round((canvas.clientHeight || 120) * 2), g = canvas.getContext('2d');
-    const sky = g.createLinearGradient(0, 0, 0, h); th.sky.forEach((c, i) => sky.addColorStop(i / 2, c)); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    const scene = SCENES[Object.hasOwn(SCENES, level.scene || '') ? level.scene : 'peaks'], sky = g.createLinearGradient(0, 0, 0, h); th.sky.forEach((c, i) => sky.addColorStop(i / 2, scene.sky ? mix(c, ...scene.sky) : c)); g.fillStyle = sky; g.fillRect(0, 0, w, h);
     const rows = 10, s = h / (rows + 1.6), base = h - s * 1.6, cols = w / s;
-    g.fillStyle = th.sun; g.beginPath(); g.arc(w * 0.76, h * 0.4, h * 0.26, 0, 7); g.fill();
-    g.fillStyle = th.hills[1]; g.beginPath(); g.moveTo(0, base); for (let x = 0; x <= w; x += 12) g.lineTo(x, base - h * (0.2 + 0.1 * Math.sin(x / w * 9))); g.lineTo(w, base); g.fill();
+    if (scene.stars) { g.fillStyle = '#fff'; for (let i = 0; i < 60; i++) g.fillRect((i * 7919) % 1000 / 1000 * w, (i * 6151) % 1000 / 1000 * base, 3, 3); }
+    if (scene.sun) { g.fillStyle = scene.sun === 'planet' ? th.hot : th.sun; g.beginPath(); g.arc(w * 0.76, h * 0.4, h * (scene.sun === 'planet' ? 0.18 : 0.26), 0, 7); g.fill(); if (scene.sun === 'planet') { g.strokeStyle = th.sun; g.lineWidth = 6; g.beginPath(); g.ellipse(w * 0.76, h * 0.4, h * 0.33, h * 0.07, -0.3, -0.4, 3.5); g.stroke(); } }
+    g.fillStyle = scene.sky && scene.sky[1] > 0.3 ? mix(th.hills[1], scene.sky[0], 0.5) : level.scene === 'clouds' ? mix(th.hills[0], '#ffffff', 0.45) : th.hills[1];
+    if (level.scene === 'city' || level.scene === 'circuit') for (let x = 0, i = 3; x < w; i++) { const q = 26 + (i * 37) % 40, y = h * (0.14 + (i * 53) % 30 / 100); g.fillRect(x, base - y, q - 3, y); x += q; }
+    else if (level.scene === 'forest') for (let x = 0, i = 1; x < w + 40; i++, x += 34) { const y = h * (0.2 + (i * 31) % 16 / 100); g.beginPath(); g.moveTo(x - 26, base); g.lineTo(x, base - y); g.lineTo(x + 26, base); g.fill(); }
+    else if (level.scene === 'clouds') { for (let x = 0, i = 1; x < w + 40; i++, x += 52) { g.beginPath(); g.arc(x, base - h * 0.08, h * (0.1 + (i * 29) % 9 / 100), 0, 7); g.fill(); } }
+    else if (level.scene === 'cave') { for (let x = 0, i = 1; x < w + 40; i++, x += 46) for (const d of [0, 1]) { const y = h * (0.1 + (i * (31 + d * 6)) % 18 / 100); g.beginPath(); g.moveTo(x - 24, d ? 0 : base); g.lineTo(x, d ? y : base - y); g.lineTo(x + 24, d ? 0 : base); g.fill(); } }
+    else if (level.scene !== 'plain') { g.beginPath(); g.moveTo(0, base); for (let x = 0; x <= w; x += 12) g.lineTo(x, base - h * (0.2 + 0.1 * Math.sin(x / w * 9)) * (scene.stars ? 0.5 : 1)); g.lineTo(w, base); g.fill(); }
     g.fillStyle = th.ground[0]; g.fillRect(0, base, w, h - base); g.fillStyle = th.edge; g.fillRect(0, base, w, 3);
     // show the stretch with the most going on
     const xs = level.objects.map(o => o.x).sort((a, b) => a - b); let from = 0, most = -1;
@@ -759,7 +929,7 @@ class Renderer {
       const x = i * s / 2, y = base - (p.y + (p.r ? 1 : 0)) * s; g.fillStyle = '#07010b'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + s / 4, y - s * (p.r ? -0.6 : 0.6)); g.lineTo(x + s / 2, y); g.fill();
     }
     for (const o of level.objects) {
-      if (['pit', 'trigger', 'deco', 'check'].includes(TYPES[o.t].kind)) continue;
+      if (['pit', 'trigger', 'deco', 'check'].includes(TYPES[o.t].kind) || o.y < 0) continue;
       const x = (o.x - from) * s, y = base - (o.y + 1) * s;
       if (x < -s || x > w || o.t === 'start') continue;
       if (TYPES[o.t].kind === 'slope') {

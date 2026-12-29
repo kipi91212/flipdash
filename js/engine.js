@@ -141,6 +141,11 @@ const PROPS = {
 function part(v, lo, hi) { if (v === '-') return v; const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi && v !== '' ? n : null; }
 /* What an effect trigger can do: its prop, its name and what it starts with when it is switched on. */
 const EFFECTS = [['L', 'Lens circle', '1'], ['W', 'Time warp', 50], ['Z', 'Zoom', 130], ['K', 'Shake', 5], ['F', 'Flash', 'ffffff'], ['G', 'Black and white', 100], ['T', 'Tilt', 10]];
+/* How deep under the ground pieces can be put. The ground stays solid; they are seen where it is hidden. */
+const DEPTH = 20;
+/* Designs a block, slope or spike can have. The key goes into level codes; '' is the usual one. */
+const DESIGNS = { '': 'Classic', t: 'Tech', m: 'Minimal', s: 'Space', b: 'Bricks', c: 'Crystal', p: 'Steel plates' };
+const canStyle = t => ['solid', 'slope', 'hazard'].includes(TYPES[t].kind);
 /* Pieces that can be given a movement: everything the player can see. */
 const canMove = t => !['trigger', 'marker', 'check'].includes(TYPES[t].kind);
 /* Colour changes at the cube's x, oldest first: each covers the ones before it by k, 0 to 1. */
@@ -235,6 +240,9 @@ function turnBox(b, r) {
  * FD1|name|theme|song|b 12,0 13,0|s 20,0 21,0,2|...
  * Each group is a type code, then x,y or x,y,rotation for every object; types with `props` add those.
  * The group mv lists the movements used, and @n after an object gives it the nth of them.
+ * A dot and a letter after a type code gives a design: b.t is a block that looks like Tech.
+ * op holds the level's options (scene: the background, bare: 1 if the ground is hidden), and pa, pk and pv
+ * its paths: sections, keys and how players see them (see Paths below).
  * An uploaded song is written as u, its id, ~ and its beats (see songBeats in sound.js). */
 function encodeLevel(level) {
   const groups = {}, moves = [], number = new Map();
@@ -242,10 +250,13 @@ function encodeLevel(level) {
     const T = TYPES[o.t];
     let s = T.props ? [o.x, o.y, o.r || 0, ...Object.keys(T.props).map(k => o[k] ?? T.props[k])].join() : o.r ? `${o.x},${o.y},${o.r}` : `${o.x},${o.y}`;
     if (o.m) { if (!number.has(o.m)) { number.set(o.m, moves.length); moves.push(o.m); } s += '@' + number.get(o.m); }
-    (groups[T.code] ||= []).push(s);
+    (groups[T.code + (o.k ? '.' + o.k : '')] ||= []).push(s);
   }
   const head = ['FD1', encodeURIComponent(level.name || 'Untitled'), level.theme || 'sunburst', level.song?.id ? 'u' + level.song.id + '~' + level.song.beats : level.song || 0];
   if (moves.length) head.push('mv ' + moves.join(' '));
+  const more = []; if (level.scene && level.scene !== 'peaks') more.push('scene:' + level.scene); if (level.bare) more.push('bare:1');
+  if (more.length) head.push('op ' + more.join(' '));
+  if (level.paths) head.push(...encodePaths(level.paths));
   return head.concat(Object.entries(groups).map(([c, list]) => c + ' ' + list.join(' '))).join('|');
 }
 
@@ -255,8 +266,11 @@ function decodeLevel(text) {
   let name = 'Untitled';
   try { name = decodeURIComponent(parts[1]).slice(0, 40) || name; } catch (e) { /* keep the fallback */ }
   const cells = new Map(), moves = (parts.slice(4).find(g => /^mv\s/.test(g.trim())) || '').trim().split(/\s+/).slice(1).map(m => motion(m) ? m : '');
+  const options = {}, found = {};
   for (const group of parts.slice(4)) {
-    const [code, ...items] = group.trim().split(/\s+/);
+    const [head, ...items] = group.trim().split(/\s+/), [code, look = ''] = head.split('.');
+    if (code === 'op') { for (const i of items) { const [k, v] = i.split(':'); options[k] = v; } continue; }
+    if (code === 'pa' || code === 'pk' || code === 'pv') { found[code] = items; continue; }
     if (code === 'tl') {   // what the effect trigger was before it had a list
       for (const item of items) {
         const [x, y, r = 0, d = 12, w = 2, z = 1] = item.split(',').map(Number); if (![x, y].every(Number.isInteger) || x < 0 || y < 0 || x > 9999 || y > 99) continue;
@@ -268,20 +282,58 @@ function decodeLevel(text) {
     if (!t) continue;
     for (const item of items) {
       const [where, move] = item.split('@'), bits = where.split(','), [x, y, r = 0] = bits.slice(0, 3).map(Number);
-      if (!(T.half ? isHalf : Number.isInteger)(x) || !(T.half || T.kind === 'solid' || T.kind === 'slope' ? isHalf : Number.isInteger)(y) || !Number.isInteger(r) || x < 0 || y < 0 || x > 9999 || y > 99) continue;
+      if (!(T.half ? isHalf : Number.isInteger)(x) || !(T.half || T.kind === 'solid' || T.kind === 'slope' ? isHalf : Number.isInteger)(y) || !Number.isInteger(r) || x < 0 || y < -DEPTH || x > 9999 || y > 99) continue;
       const o = { t, x, y, r: r & (T.turns === 2 ? 2 : 3) };
       if (T.props) Object.keys(T.props).forEach((k, i) => { o[k] = PROPS[k](bits[3 + i]) ?? T.props[k]; });
       if (moves[move] && canMove(t)) o.m = moves[move];
+      if (look && canStyle(t) && Object.hasOwn(DESIGNS, look)) o.k = look;
       cells.set(placeOf(o), o);
     }
   }
-  return { name, theme: /^[a-z]+$/.test(parts[2]) ? parts[2] : 'sunburst', song: decodeSong(parts[3]), objects: [...cells.values()] };
+  return { name, theme: /^[a-z]+$/.test(parts[2]) ? parts[2] : 'sunburst', song: decodeSong(parts[3]), scene: /^[a-z]+$/.test(options.scene || '') ? options.scene : 'peaks', bare: options.bare === '1', paths: decodePaths(found), objects: [...cells.values()] };
 }
 
 /* One of the built-in songs by number, or an uploaded one: { id, beats }. */
 function decodeSong(text) {
   const own = /^u([a-z2-7]{20})~([bm][0-9a-z.,-]{0,20000})$/.exec(text);
   return own ? { id: own[1], beats: own[2] } : Math.max(0, Number(text) | 0);
+}
+
+/* ---------- Paths: how to get through parts of a level ----------
+ * paths.sections: { x0, x1, y, e }: a stretch, for the cube's left side from x0 to x1. The cube comes in at
+ *   height y, or exactly as in e if it was recorded (see Run.snap).
+ * paths.keys: { dir, x0, x1 }: a key that goes down when the cube is at x0 and up again at x1. They need not
+ *   sit on squares, and may overlap, as keys can. Only those in a section count.
+ * paths.show: how players see it: '' not at all, or line, dots or glow. clicks: with a circle at each key.
+ * paths.flip: which direction jumps off the ceiling for these keys (see flipJump below). */
+const PATH_LOOKS = { '': 'Nothing', line: 'Line', dots: 'Dots', glow: 'Glowing trail' };
+const noPaths = () => ({ sections: [], keys: [], show: '', clicks: true, flip: 'down' });
+const SNAP = ['x', 'y', 'vy', 'grav', 'mode', 'size', 'floor', 'ceil', 'speed', 'grounded', 'angle', 'boost', 'boostDir', 'dash', 'slope', 'ride'];
+const MODE_KEYS = Object.keys(MODES), short = (n, d) => String(+n.toFixed(d));
+function encodePaths(p) {
+  if (!p.sections.length && !p.keys.length && !p.show) return [];
+  const state = e => SNAP.map(k => k === 'mode' ? MODE_KEYS.indexOf(e.mode) : k === 'ceil' ? (e.ceil === Infinity ? '' : e.ceil) : k === 'boostDir' ? (e.boostDir === 'down' ? 1 : 0) : short(Number(e[k]), 6)).join();
+  const out = [`pv ${p.show || 'none'},${p.clicks ? 1 : 0},${p.flip}`];
+  if (p.sections.length) out.push('pa ' + p.sections.map(s => [short(s.x0, 3), short(s.x1, 3), short(s.y || 0, 3)].join() + (s.e ? '/' + state(s.e) : '')).join(' '));
+  if (p.keys.length) out.push('pk ' + p.keys.map(k => k.dir[0] + short(k.x0, 3) + ',' + short(k.x1, 3)).join(' '));
+  return out;
+}
+function decodePaths({ pa = [], pk = [], pv = [] }) {
+  const p = noPaths(), [show, clicks, flip] = (pv[0] || '').split(','), inside = (a, b) => a >= -1 && b > a && b <= 12000;
+  if (show && Object.hasOwn(PATH_LOOKS, show)) p.show = show;
+  p.clicks = clicks !== '0'; if (['up', 'down', 'both'].includes(flip)) p.flip = flip;
+  for (const item of pa.slice(0, 60)) {
+    const [where, state] = item.split('/'), [x0, x1, y] = where.split(',').map(Number); if (!inside(x0, x1) || !Number.isFinite(y)) continue;
+    const s = { x0, x1, y: Math.max(0, Math.min(99, y)) };
+    if (state) {
+      const v = state.split(','), e = Object.fromEntries(SNAP.map((k, i) => [k, Number(v[i])])); e.mode = MODE_KEYS[e.mode]; e.ceil = v[7] === '' ? Infinity : e.ceil; e.boostDir = e.boostDir ? 'down' : 'up'; e.grounded = !!e.grounded; e.dash = !!e.dash; e.grav = e.grav < 0 ? -1 : 1;
+      if (e.mode && v.length === SNAP.length && SNAP.every(k => typeof e[k] !== 'number' || !Number.isNaN(e[k])) && (e.size === 1 || e.size === MINI.size) && e.speed > 1 && e.speed < 30) s.e = e;
+    }
+    p.sections.push(s);
+  }
+  p.sections.sort((a, b) => a.x0 - b.x0); p.sections = p.sections.filter((s, i, l) => !i || s.x0 >= l[i - 1].x1 - 1e-6);
+  for (const item of pk.slice(0, 8000)) { const dir = { u: 'up', d: 'down', r: 'right' }[item[0]], [x0, x1] = item.slice(1).split(',').map(Number); if (dir && inside(x0, x1)) p.keys.push({ dir, x0, x1 }); }
+  return p;
 }
 
 /* ---------- The jump button ----------
@@ -292,11 +344,11 @@ function decodeSong(text) {
  * `fresh` is true until a press has been used once: orbs need a fresh press.
  * `right` is separate, so a dash can be held while up or down is pressed. */
 class Controls {
-  constructor() { this.reset(); }
+  constructor() { this.count = this.rights = 0; this.reset(); }   // how many presses there have been, for recording
   reset() { this.dir = null; this.fresh = false; this.t = 0; this.pressedAt = 0; this.releaseAt = 0; this.right = false; this.rightAt = 0; this.rightEnd = 0; this.rightUsed = false; }
   press(dir) {
-    if (dir === 'right') { this.right = true; this.rightUsed = false; this.rightAt = this.t; this.rightEnd = 0; return; }
-    this.dir = dir; this.fresh = true; this.pressedAt = this.t; this.releaseAt = 0;
+    if (dir === 'right') { this.rights++; this.right = true; this.rightUsed = false; this.rightAt = this.t; this.rightEnd = 0; return; }
+    this.count++; this.dir = dir; this.fresh = true; this.pressedAt = this.t; this.releaseAt = 0;
   }
   /* `linger`: an unused press stays alive this long from when it began, so that a quick
    * tap or flick that starts and ends between two frames still counts. */
@@ -359,10 +411,10 @@ class Run {
     this.checks = this.objects.filter(o => o.t === 'check' && (from ? o.x > s.x : o.x >= s.x)).sort((a, b) => a.x - b.x || a.y - b.y); this.nextCheck = 0;
     this.triggers = this.objects.filter(o => o.kind === 'trigger' && !TYPES[o.t].span && o.x >= s.x).sort((a, b) => a.x - b.x);
     this.nextTrigger = 0;
-    this.x = this.px = s.x; this.y = this.py = s.y;
+    this.x = this.px = s.x; this.y = this.py = Math.max(0, s.y);
     this.vy = 0;
     this.grav = 1;            // 1 pulls down, -1 pulls up
-    this.grounded = s.y === 0;
+    this.grounded = this.y === 0;
     this.angle = this.pangle = 0;
     this.ride = null;         // the moving piece it stands on
     this.shift();
@@ -396,6 +448,13 @@ class Run {
   respawn(o) {
     const y = this.grav === 1 ? o.y : o.y + 1 - this.size;
     return { x: o.x, y: Math.max(this.floor, Math.min(this.ceil - this.size, y)), mode: this.mode, floor: this.floor, ceil: this.ceil, grav: this.grav, size: this.size, speed: this.speed, used: [...this.used], song: this.song, key: o.key };
+  }
+  /* Everything about how it is moving right now, and to go on from there. */
+  snap() { const e = Object.fromEntries(SNAP.map(k => [k, this[k]])); e.boostDir = this.boostDir || 'up'; e.ride = this.ride ? this.ride.i : -1; return e; }
+  become(e) {
+    Object.assign(this, e); this.px = this.x; this.py = this.y; this.pangle = this.angle; this.ride = this.objects[e.ride] || null; this.shift();
+    // what is around it has been used, or not, just as if it had come this way
+    for (const o of this.near(this.x)) if (o.kind === 'orb' || o.x > this.x) this.used.delete(o.i); else if (!['solid', 'slope', 'hazard'].includes(o.kind)) this.used.add(o.i);
   }
   /* Note which rising slopes lead on to something, so that the cube is not thrown off their top. */
   joinSlopes(objects) {
@@ -677,4 +736,100 @@ class Run {
   }
 
   die(cause) { this.state = 'dead'; this.cause = cause; this.on('die', this); }
+}
+
+/* ---------- Playing paths ---------- */
+/* Presses the keys of a path. x: where it begins; keys that went down before that are simply held. */
+class Keys {
+  constructor(list, x, controls, on) {
+    this.c = controls; this.on = on || (() => {}); this.down = []; this.next = 0; this.turn = 0; this.events = [];
+    for (const k of list) { if (k.x1 <= x) continue; if (k.x0 < x - 1e-9) this.press(k, true); else this.events.push({ x: k.x0, k, press: true }); this.events.push({ x: k.x1, k, press: false }); }
+    this.events.sort((a, b) => a.x - b.x || a.press - b.press);
+  }
+  /* Call before every step, with the cube's x. */
+  drive(x) {
+    this.turn++;
+    for (let e; (e = this.events[this.next]) && e.x <= x; this.next++) {
+      if (e.press) { this.press(e.k); this.since = { k: e.k, turn: this.turn }; }
+      else { if (this.since?.k === e.k && this.since.turn === this.turn) return; this.release(e.k); }   // even the shortest lasts one step
+    }
+  }
+  press(k, held) {
+    this.down.push(k); if (!held) this.on('press', k);
+    if (!held) this.c.press(k.dir); else if (k.dir === 'right') this.c.right = true; else this.c.fallBack(k.dir);
+  }
+  release(k) {
+    const kind = q => (q.dir === 'right') === (k.dir === 'right'), latest = this.down.filter(kind).at(-1) === k; this.down = this.down.filter(q => q !== k); this.on('release', k);
+    const rest = this.down.filter(kind).at(-1);
+    if (k.dir === 'right') { if (!rest) this.c.releaseRight(0); } else if (latest) rest ? this.c.fallBack(rest.dir) : this.c.release(0);
+  }
+}
+/* One section of a level's paths, being played by its keys. */
+class PathRun {
+  constructor(level, section, on) {
+    const p = level.paths; this.section = section; this.c = new Controls();
+    this.run = new Run(level, { start: { x: Math.max(0, section.x0), y: section.y || 0 }, flipJump: p.flip });
+    this.run.become(section.e || this.run.snap());
+    this.keys = new Keys(p.keys.filter(k => k.x1 > section.x0 && k.x0 < section.x1), section.x0, this.c, on);
+  }
+  step() { this.keys.drive(this.run.x); this.run.step(this.c); }
+  get over() { return this.run.state !== 'run' || this.run.x >= this.section.x1; }
+}
+/* Works out where the cube goes in every section: call work() until `done`. list: for each section
+ *   pts: [x, y] of the cube's middle, marks: { x, y, dir, x1, y1 } for each key, end: null, or { x, y } where it dies. */
+class Tracer {
+  constructor(level) { this.level = level; this.list = level.paths.sections.map(() => ({ pts: [], marks: [], end: null })); this.i = 0; this.done = !this.list.length; }
+  work(ms = Infinity) {
+    const until = performance.now() + ms;
+    while (!this.done) {
+      const t = this.list[this.i], at = () => [this.p.run.x + 0.5, this.p.run.y + this.p.run.size / 2];
+      if (!this.p) {
+        const open = new Map(), on = (e, k) => { const [x, y] = this.p ? at() : [0, 0]; if (e === 'press') { const m = { x, y, dir: k.dir, x1: x, y1: y }; t.marks.push(m); open.set(k, m); } else if (open.has(k)) Object.assign(open.get(k), { x1: x, y1: y }); };
+        this.p = new PathRun(this.level, this.level.paths.sections[this.i], on); this.p.run.on = e => { if (e === 'teleport') t.pts.push([this.p.run.x + 0.5, this.last[1]], at()); }; this.n = 0; this.last = at(); t.pts.push(this.last);
+      }
+      for (let i = 0; i < 60 && !this.p.over; i++) { this.p.step(); this.last = at(); if (++this.n % 4 === 0) t.pts.push(this.last); }
+      if (this.p.over) { t.pts.push(at()); const [x, y] = at(); if (this.p.run.state === 'dead') t.end = { x, y }; this.p = null; this.done = ++this.i >= this.list.length; }
+      if (performance.now() > until) return;
+    }
+  }
+}
+/* Takes over from the player in each section. */
+class Macro {
+  constructor(level) { this.level = level; this.now = null; this.skip = new Set(); }
+  /* The controls to use for the next step: the player's own, or the path's. */
+  controls(run, own, on = () => {}) {
+    if (this.now && run.x >= this.now.section.x1) { run.flipJump = this.flip; own.fresh = false; own.rightUsed = true; this.now = null; on('end'); }
+    if (!this.now) {
+      const s = this.level.paths.sections.find(s => run.x >= s.x0 && run.x < s.x1 && !this.skip.has(s)); if (!s) return own;
+      const p = new PathRun(this.level, s); while (!p.over && p.run.x < run.x - 0.001) p.step();   // from a checkpoint it may begin further along
+      if (p.over) { this.skip.add(s); return own; }
+      const from = run.y; this.flip = run.flipJump; run.become(p.run.snap()); run.flipJump = this.level.paths.flip; this.now = p; on('start', from);
+    }
+    this.now.keys.drive(run.x); return this.now.c;
+  }
+}
+/* Writes down what the player presses, as keys for a path. */
+class Recorder {
+  constructor(run, sections = []) { this.keys = []; this.open = {}; this.from = run.x; this.to = run.x; this.sections = sections; this.states = new Map(); this.first = run.snap(); this.count = this.rights = null; }
+  /* A little early, so that it lands on the same step again. */
+  static at(x) { return Math.max(0, Math.floor((x - 0.012) * 1000) / 1000); }
+  shut(dir, x) { const k = this.open[dir]; if (!k) return; k.x1 = Math.max(Recorder.at(x), k.x0 + 0.02); delete this.open[dir]; }
+  begin(dir, x0) { this.keys.push(this.open[dir] = { dir, x0, x1: x0 }); }
+  /* Before and after every step. held: which keys are physically down. */
+  before(run, c, held) {
+    const x = Recorder.at(run.x), other = c.dir === 'up' ? 'down' : 'up';
+    for (const s of this.sections) if (run.x >= s.x0 && this.from <= s.x0 + 1e-6 && !this.states.has(s)) this.states.set(s, run.snap());
+    if (this.count == null) { this.count = c.count; this.rights = c.rights; if (c.dir) this.begin(c.dir, c.fresh ? x : this.from - 0.02); if (c.right) this.begin('right', x); return; }   // held since before it began
+    if (c.count !== this.count) { this.count = c.count; if (c.dir) { this.shut(c.dir, run.x); if (!held[other]) this.shut(other, run.x); this.begin(c.dir, x); } }
+    else if (c.dir && this.open[other] && !this.open[c.dir]) { this.shut(other, run.x); this.begin(c.dir, x); }
+    else if (c.dir && this.open[other] && !held[other]) this.shut(other, run.x);
+    else if (c.dir && this.open[other] && this.open[c.dir] && this.keys.indexOf(this.open[other]) > this.keys.indexOf(this.open[c.dir])) this.shut(other, run.x);   // back to the key held longer
+    if (c.rights !== this.rights) { this.rights = c.rights; if (c.right) { this.shut('right', run.x); this.begin('right', x); } }
+  }
+  after(run, c) {
+    this.to = run.x;
+    if (!c.dir) { this.shut('up', run.px); this.shut('down', run.px); }
+    if (!c.right) this.shut('right', run.px);
+  }
+  end() { for (const d of Object.keys(this.open)) this.shut(d, this.to + 0.1); return this; }
 }

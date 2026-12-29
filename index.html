@@ -39,6 +39,8 @@
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 9l5-5 7 7 6-6M3 20l5-5 7 7 6-6"/></symbol>
   <symbol id="i-ingot" viewBox="0 0 24 24"><path d="M7 7.500h10l4 10H3z" fill="currentColor"/><path d="M8.500 7.500l-1.500 5h10l-1.500-5" stroke="rgba(255,255,255,.65)" stroke-width="1.800"/></symbol>
   <symbol id="i-gem" viewBox="0 0 24 24"><path d="M7 4.500h10l4.500 5.500L12 21 2.500 10z" fill="currentColor"/><path d="M3.500 10h17M9 10l3 9.500L15 10l-3-5z" stroke="rgba(255,255,255,.75)" stroke-width="1.600"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M5.500 11.500L12 5l6.500 6.500"/></symbol>
+  <symbol id="i-robot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3.500"/><path d="M12 8V4M9 13.500v1.500M15 13.500v1.500M1.800 12.500v4M22.200 12.500v4"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
 </svg>
@@ -54,7 +56,7 @@
     <button id="btn-editor" class="tile"><svg><use href="#i-build"/></svg><span>Editor</span></button>
   </nav>
   <button id="btn-online" class="btn"><svg><use href="#i-globe"/></svg>Online levels</button>
-  <footer><span>v1.0.5</span><span>made by claude</span></footer>
+  <footer><span>v1.0.6</span><span>Made by Claude</span></footer>
 </section>
 
 <section id="select" class="screen" hidden>
@@ -89,9 +91,10 @@
     <button id="e-share" class="tool" aria-label="Download level"><svg><use href="#i-down"/></svg></button>
     <button id="e-test" class="btn main"><svg><use href="#i-play"/></svg>Test</button>
   </div>
-  <label id="scrub"><span class="sr">Position in level</span><input id="e-pos" type="range" min="0" max="60" step="1" value="0"></label>
+  <div id="scrub"><label class="grow"><span class="sr">Position in level</span><input id="e-pos" type="range" min="0" max="60" step="1" value="0"></label><label class="check"><input id="e-path" type="checkbox">Path bar</label></div>
   <div id="zoom"><div id="float"><div id="tweak" hidden><button class="round mirror" data-do="left" aria-label="Rotate left"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="right" aria-label="Rotate right"><svg><use href="#i-turn"/></svg></button><button class="round" data-do="a" aria-label="Move left"><svg><use href="#i-back"/></svg></button><button class="round" data-do="d" aria-label="Move right"><svg><use href="#i-next"/></svg></button><button class="round up" data-do="w" aria-label="Move up"><svg><use href="#i-next"/></svg></button><button class="round down" data-do="s" aria-label="Move down"><svg><use href="#i-next"/></svg></button><button class="round" data-do="trash" aria-label="Delete"><svg><use href="#i-trash"/></svg></button></div>
-    <label id="w-bar" class="chip" hidden>Wave path, gap<select id="w-gap"></select></label>
+    <div id="w-bar" hidden><label class="chip">Wave path, gap<select id="w-gap"></select></label><label class="chip check"><input id="w-fill" type="checkbox">Fill above and below</label></div>
+    <label id="k-bar" class="chip">Design<select id="k-look"></select></label>
     <div id="props" hidden>
       <button id="m-color" class="chip" type="button" aria-label="Choose colour"><i></i>Colour</button>
       <label id="m-ease-l" class="chip"><svg viewBox="0 0 24 24"><path id="m-curve"/></svg><span class="sr">Easing</span><select id="m-ease"></select></label>
@@ -107,6 +110,16 @@
       <label>Brightness<input id="k-v" type="range" min="0" max="100" step="1"></label>
       <button id="k-done" class="btn main" type="button">Done</button>
     </div></div><button id="e-in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="e-out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button><button id="e-music" class="round" aria-label="Play music" aria-pressed="false" title="Play music (P)"><svg><use href="#i-music"/></svg></button><button id="e-wave" class="round" aria-label="Wave path maker" aria-pressed="false" title="Wave path maker"><svg><use href="#i-wave"/></svg></button></div>
+  <div id="pathbar" hidden>
+    <canvas id="p-strip" aria-label="Path bar"></canvas>
+    <div class="bar">
+      <div id="p-dirs" role="radiogroup" aria-label="Arrow to place"><button class="tool" data-dir="up" role="radio" aria-label="Up arrow"><svg><use href="#i-up"/></svg></button><button class="tool" data-dir="down" role="radio" aria-label="Down arrow"><svg style="transform:rotate(180deg)"><use href="#i-up"/></svg></button><button class="tool" data-dir="right" role="radio" aria-label="Right arrow"><svg style="transform:rotate(90deg)"><use href="#i-up"/></svg></button></div>
+      <button id="p-trash" class="tool" aria-label="Delete arrow or section"><svg><use href="#i-trash"/></svg></button>
+      <button id="p-rec" class="chip"><i></i>Record</button>
+      <label class="chip">Players see<select id="p-show"></select></label>
+      <label class="chip check"><input id="p-clicks" type="checkbox">Click marks</label>
+    </div>
+  </div>
   <div id="botbar" class="bar">
     <div id="tools" role="radiogroup" aria-label="Tool">
       <button class="tool" data-tool="build" role="radio"><svg><use href="#i-build"/></svg><span>Build</span></button>
@@ -127,7 +140,8 @@
 
 <section id="play" class="screen" hidden>
   <button id="p-pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
-  <button id="p-stop" class="btn"><svg><use href="#i-stop"/></svg>Stop test</button>
+  <button id="p-stop" class="btn"><svg><use href="#i-stop"/></svg><span>Stop test</span></button>
+  <button id="p-macro" class="chip" aria-pressed="false" hidden><svg><use href="#i-robot"/></svg><span>Macros</span></button>
   <div id="meter"><span><i></i></span></div><output id="percent">0%</output>
   <div id="flash"></div>
 </section>
@@ -150,6 +164,7 @@
   <label>Sound effects<input id="s-effects" type="range" min="0" max="100"></label>
   <label>Swipe distance needed<input id="s-swipe" type="range" min="10" max="70"><small>On touch screens. Shorter reacts sooner, longer avoids accidents.</small></label>
   <label>Jump while upside down<select id="s-flip"><option value="down">Down, away from the ceiling</option><option value="up">Up, same as on the ground</option><option value="both">Either way</option></select></label>
+  <label class="check"><input id="s-paths" type="checkbox">Show paths in levels that have them</label>
   <button id="s-id" type="button" class="btn"><svg><use href="#i-copy"/></svg>Copy my player ID</button>
   <button class="btn main" value="close">Done</button>
 </dialog>
@@ -157,6 +172,8 @@
 <dialog id="d-level"><h2>Level settings</h2>
   <label>Name<input id="l-name" type="text" maxlength="40" autocomplete="off"></label>
   <fieldset><legend>Colours</legend><div id="l-themes"></div></fieldset>
+  <label>Background<select id="l-scene"></select></label>
+  <label class="check"><input id="l-bare" type="checkbox">Hide the ground</label>
   <label>Music<span class="row"><select id="l-song"></select><button id="l-listen" type="button" class="btn">Listen</button></span></label>
   <div class="row"><button id="l-more" type="button" class="btn"><svg><use href="#i-globe"/></svg>Uploaded songs</button><button id="l-marks" type="button" class="btn"><svg><use href="#i-music"/></svg>Beat lines</button></div>
   <label class="check"><input id="l-beats" type="checkbox">Show beat lines in the editor</label>

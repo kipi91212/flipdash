@@ -34,7 +34,7 @@ const App = {
   MENUS: ['menu', 'select', 'mine', 'online'],
   /* The menus share one tune, which goes on while you move between them. */
   hum() { if (this.MENUS.includes(this.screen) && !document.hidden && Sound.run?.which !== 'menu') Sound.start('menu'); },
-  toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => t.classList.remove('on'), 2600); },
+  toast(text) { const t = $('toast'); t.textContent = text; t.classList.toggle('high', this.screen === 'play'); t.classList.add('on'); clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => t.classList.remove('on'), 2600); },
   /* Open a dialog; `actions` maps a button's value to what it does. A missing or falsy result closes it. */
   dialog(id, actions = {}, onClose) {
     const d = $(id);
@@ -194,12 +194,13 @@ const App = {
       remove: () => { run(async () => { const id = l.online.id; await Online.remove(id); this.forgetOnline(id); delete l.online; }, 'Taken offline'); return true; }
     });
   },
-  testLevel() {
+  /* record: note the keys pressed, for the path bar */
+  testLevel(record) {
     Editor.playMusic(false); Editor.commit();
     Editor.save();
     const level = Editor.level(), s = level.objects.find(o => o.t === 'start'), set = (v, to) => v === 'a' ? undefined : to(v);
-    const fly = Editor.wave.on; if (fly) level.objects = level.objects.filter(o => !o.w);   // the wave draws its path anew
-    Play.begin({ level, name: Editor.meta.name, where: 'test', id: Editor.id, fly, start: s && { x: s.x, y: s.y, mode: set(s.M, v => v), size: set(s.S, v => v === '1' ? 'mini' : 'normal'), speed: set(s.V, Number), grav: set(s.U, Number) } });
+    const fly = Editor.wave.on;
+    Play.begin({ level, name: Editor.meta.name, where: 'test', id: Editor.id, fly, record: record === true, start: s && { x: s.x, y: s.y, mode: set(s.M, v => v), size: set(s.S, v => v === '1' ? 'mini' : 'normal'), speed: set(s.V, Number), grav: set(s.U, Number) } });
   },
   levelSettings() {
     Editor.playMusic(false);
@@ -231,6 +232,9 @@ const App = {
       b.style.background = `linear-gradient(${t.sky.join()} 68%, ${t.ground[0]} 68%)`;
       b.onclick = () => { m.theme = k; Editor.changed(); for (const o of themes.children) o.setAttribute('aria-pressed', o === b); }; themes.append(b);
     }
+    const scenes = $('l-scene'); if (!scenes.options.length) for (const [k, s] of Object.entries(SCENES)) scenes.append(new Option(s.name, k));
+    scenes.value = Object.hasOwn(SCENES, m.scene) ? m.scene : 'peaks'; scenes.onchange = () => { m.scene = scenes.value; Editor.changed(); };
+    $('l-bare').checked = m.bare; $('l-bare').onchange = e => { m.bare = e.target.checked; Editor.changed(); };
     this.dialog('d-level', {}, v => { hear(false); if (v === 'share') this.shareLevel(Editor.level()); });
   },
   /* ---------- Sharing: a level is a small text file holding its level code ----------
@@ -265,6 +269,7 @@ const App = {
     $('s-id').hidden = !Online.ready; $('s-id').onclick = async () => {
       try { await Online.token(); await navigator.clipboard.writeText(Online.uid); this.toast('Player ID copied'); } catch (e) { this.toast(Online.uid ? 'Your player ID: ' + Online.uid : e.message); }
     };
+    $('s-paths').checked = s.paths !== false; $('s-paths').onchange = e => { s.paths = e.target.checked; Store.keep('settings'); };
     $('s-flip').value = s.ceilingJump; $('s-flip').onchange = e => { s.ceilingJump = e.target.value; this.applySettings(); if (Play.run) Play.run.flipJump = s.ceilingJump; };
     this.dialog('d-settings', {}, after);
   },
@@ -333,8 +338,11 @@ const Play = {
       this.asking++; $('d-wait').close('ready');
     }
     this.job = job; this.attempt = 0; this.jumps = 0; this.paused = false; this.trace = []; this.from = null; this.reached = new Set(); this.flown = this.flight = null;
+    this.macros = false; this.tape = this.taken = null; const paths = job.level.paths, has = !!paths?.sections.length;
+    $('p-macro').hidden = !has || job.record; this.tracer = has && paths.show && !job.record ? new Tracer(job.level) : null; this.tracer?.work(300); this.macroUi();
+    $('p-stop').lastElementChild.textContent = job.record ? 'Stop recording' : 'Stop test'; $('p-stop').classList.toggle('rec', !!job.record);
     this.cols = Renderer.index(job.level.objects);
-    App.R.setTheme(job.level.theme);
+    App.R.setTheme(job.level.theme, job.level.scene);
     App.show('play'); document.activeElement?.blur(); $('view').focus({ preventScroll: true });
     $('p-stop').hidden = job.where !== 'test'; $('p-pause').hidden = job.where === 'test';
     this.restart(true); this.marks();
@@ -345,6 +353,11 @@ const Play = {
     this.ticks = this.run.objects.filter(o => o.t === 'check').map(o => { const b = el('b'); b.style.left = clamp((o.x + 1) / this.run.endX, 0, 1) * 100 + '%'; bar.append(b); return { b, key: o.key }; });
   },
   markUi() { for (const { b, key } of this.ticks || []) b.classList.toggle('on', this.reached.has(key)); },
+  /* Macros play the stretches of a level that have a path. Such a run does not count. */
+  macroUi() { const b = $('p-macro'); b.setAttribute('aria-pressed', !!this.macros); b.lastElementChild.textContent = this.macros ? 'Macros on' : 'Macros'; },
+  setMacros(on) { this.macros = on; this.macroUi(); this.attempt = 0; this.jumps = 0; this.again(); App.toast(on ? 'Macros on: this run does not count.' : 'Macros off'); $('view').focus({ preventScroll: true }); },
+  /* While recording: keep the run that got furthest. */
+  keepTape() { const t = this.tape, best = this.taken; if (t && (!best || t.to >= best.to)) this.taken = t.end(); this.tape = null; },
   /* From the very beginning, forgetting checkpoints. */
   again() { this.from = null; this.reached.clear(); this.restart(); this.markUi(); },
   restart(first) {
@@ -353,6 +366,8 @@ const Play = {
     c.reset(); if (!first && (App.held.up || App.held.down)) c.fallBack(App.held.up ? 'up' : 'down');
     if (!first && App.held.right) c.press('right');
     this.run = new Run(level, { start, from: this.from, more: this.job.fly ? 1500 : 0, flipJump: Store.settings.ceilingJump, on: (e, ...a) => this.event(e, ...a) });
+    if (this.job.record) { this.keepTape(); this.tape = new Recorder(this.run, level.paths.sections); }
+    this.macro = this.macros ? new Macro(level) : null;
     this.keepFlight(); this.flown = this.job.fly ? [] : null; this.blinks = [];
     this.used = new Set(this.run.objects.filter(o => this.run.used.has(o.i)).map(o => o.key)); this.parts = []; this.ribbon = []; this.camY = Math.max(0, this.run.y - 3); this.acc = this.after = this.shake = this.squash = this.dust = 0; this.trailOn = false; this.path = []; this.roomOpen = +(this.run.ceil < Infinity); this.shown = this.run.ceil < Infinity ? { floor: this.run.floor, ceil: this.run.ceil } : null; this.waves = []; this.glide = 0; this.spark = 0;
     this.saved = this.told = false; $('flash').style.opacity = 0;
@@ -370,7 +385,7 @@ const Play = {
   },
   /* For the wave path maker: keep the flight that got furthest. */
   keepFlight() { const f = this.flown, best = this.flight; if (f?.length > 1 && (!best || f.at(-1).x >= best.at(-1).x)) this.flight = f; },
-  stop() { this.run = null; this.job = null; this.lookAt(1); Sound.stop(); Swipe.clear(); App.controls.reset(); },
+  stop() { this.run = null; this.job = this.tape = this.macro = this.tracer = null; App.R.bare = false; this.lookAt(1); Sound.stop(); Swipe.clear(); App.controls.reset(); },
 
   spray(n, x, y, color, power, up = 0) {
     for (let i = 0; i < n && this.parts.length < 240; i++) { const a = Math.random() * 6.3, v = power * (0.3 + Math.random()); this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v + up, size: 0.12 + Math.random() * 0.2, life: 0.35 + Math.random() * 0.45, max: 0.8, spin: 14 * (Math.random() - 0.5), color, fall: 14 }); }
@@ -393,7 +408,8 @@ const Play = {
       else for (let i = 0; i < 18; i++) this.parts.push({ x: a.x + 0.5, y: a.y - 0.8 + Math.random() * 2.6, vx: (TYPES[a.t].speed ? 1 : -1) * (6 + Math.random() * 14), vy: 0, size: 0.1 + Math.random() * 0.16, life: 0.3 + Math.random() * 0.3, max: 0.6, spin: 0, color: i % 3 ? color : '#ffffff', fall: 0 });
     }
     if (e === 'check' && !this.reached.has(a.key)) {
-      this.from = run.respawn(a); this.reached.add(a.key); this.markUi(); Sound.fx('check');
+      if (!this.job.record) this.from = run.respawn(a);   // a recording is one run from the start
+      this.reached.add(a.key); this.markUi(); Sound.fx('check');
       this.ring(a.x + 0.5, a.y + 0.5, 2.4, '#2be8bb', 0.55); this.spray(16, a.x + 0.5, a.y + 0.5, '#2be8bb', 6, 3);
     }
     if (e === 'portal') {
@@ -431,6 +447,7 @@ const Play = {
     this.saved = true;
     const { where, id } = this.job;
     if (where === 'test') return;
+    if (this.macros) { Store.record(where, id, 0, 1); return; }   // an attempt, but nothing more
     if (Store.record(where, id, Math.min(percent, this.run.state === 'won' ? 100 : 99), 1) && percent < 100 && percent > 0) App.toast(`New best: ${percent}%`);
   },
 
@@ -443,7 +460,8 @@ const Play = {
     if (run.state === 'run') {
       this.acc += dt;
       while (this.acc >= PHYS.step && run.state === 'run') {
-        run.step(App.controls); this.acc -= PHYS.step;
+        const c = App.controls, use = this.macro ? this.macro.controls(run, c, (e, from) => { if (e === 'start' && Math.abs(from - run.y) > 0.2) { this.ring(run.x + 0.5, run.y + run.size / 2, 1.6, '#ffffff', 0.35); this.spray(10, run.x + 0.5, run.y + run.size / 2, '#ffffff', 5); } }) : c;
+        this.tape?.before(run, c, App.held); run.step(use); if (use !== c) c.tick(PHYS.step); this.tape?.after(run, c); this.acc -= PHYS.step;
         if (this.job.where === 'test' && this.path.length < 20000 && Math.round(run.time * 240) % 5 === 0) this.path.push([run.x, run.y, run.size]);
         if (this.flown && run.mode === 'wave' && run.state === 'run' && this.flown.length < 60000) this.flown.push({ x: run.x + 0.5, y: run.y + run.size / 2, mini: run.mini, floor: run.floor, ceil: run.ceil });
       }
@@ -487,16 +505,19 @@ const Play = {
     // a lens brings the cube to the middle of the screen
     f.left += (R.cssW / 2 - (x - f.x + 0.5) * f.cell - f.left) * fx.k; f.base += (R.cssH / 2 + (mid - f.y) * f.cell - f.base) * fx.k;
     const sh = calm ? 0 : (this.shake ** 2 * 0.28 + (run.state === 'dead' ? 0 : fx.shake * 0.4)) * f.cell;
+    R.bare = this.job.level.bare;
     R.look(f.x, f.y, f.cell, f.left + (Math.random() - 0.5) * sh, f.base + (Math.random() - 0.5) * sh);
     R.colours = coloursAt(run.colours, x);
-    R.background(run.time, pulse); R.ground();
-    if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2);
-    for (const w of this.waves) R.wave(w, x + 0.5, mid);
+    R.background(run.time, pulse);
+    const lights = () => { if (this.shown && this.roomOpen > 0) R.room(this.shown.floor, this.shown.ceil, 1 - (1 - this.roomOpen) ** 2); for (const w of this.waves) R.wave(w, x + 0.5, mid); };
+    lights();
     R.worldText('Attempt ' + this.attempt, run.startX + 5.5, (this.from ? Math.max(0, this.from.y - 1) : 0) + 4.6, 0.75);
     const cinema = fx.k > 0.5;   // the ending is the circle closing on the cube, not the end wall
-    if (!cinema) R.gate(run.endX, run.time, pulse);
     R.trail(this.ribbon);
     R.objects(this.cols, { used: this.used, reached: this.reached, pulse, time: run.time, enter: true, at: x });
+    if (!R.bare) { R.ground(); R.below(lights); }   // the ground is in front of every piece
+    if (!cinema) R.gate(run.endX, run.time, pulse);
+    const paths = this.job.level.paths; if (this.tracer && Store.settings.paths !== false) { this.tracer.work(4); R.path(this.tracer.list, paths.show, paths.clicks); }
     for (const b of this.blinks) R.blink(b);
     if (run.state !== 'dead' && this.glide > 0) R.comet(x, mid - 0.5, this.glide, run.time);
     if (run.state !== 'dead') R.cube(x, y, ang, this.squash, run.state === 'won' && !cinema ? Math.max(0, 1 - this.after * 1.6) : 1, run.mode, run.grav < 0 && !['cube', 'ball', 'wave'].includes(run.mode), S);
@@ -524,16 +545,17 @@ const Play = {
     open();
   },
   won() {
+    $('d-win').querySelector('h2').textContent = this.macros ? 'Finished with macros' : 'Level complete';
     const { where, id } = this.job, d = $('d-win'), i = MAIN_LEVELS.findIndex(m => m.id === id), next = where === 'main' && i < MAIN_LEVELS.length - 1;
     if (where === 'test') Editor.trace = this.path;
-    d.querySelector('.stat').textContent = `${this.job.name}\n${this.attempt} ${this.attempt === 1 ? 'attempt' : 'attempts'}, ${this.jumps} jumps, ${Math.round(this.run.song - this.run.pace.time(this.job.start?.x || 0))} seconds`;
+    d.querySelector('.stat').textContent = `${this.job.name}\n${this.attempt} ${this.attempt === 1 ? 'attempt' : 'attempts'}, ${this.jumps} jumps, ${Math.round(this.run.song - this.run.pace.time(this.job.start?.x || 0))} seconds${this.macros ? '\nMacros were on, so this does not count.' : ''}`;
     const b = d.querySelector('[value=next]'), again = d.querySelector('[value=again]'); b.replaceChildren(icon(next ? 'next' : where === 'test' ? 'build' : 'back'), next ? 'Next level' : where === 'test' ? 'Keep editing' : 'Back to levels');
     again.hidden = false; const exit = d.querySelector('[value=exit]'); exit.hidden = !next; exit.lastElementChild.textContent = 'Back to levels';
     App.dialog('d-win', {}, v => { if (v === 'again') { this.attempt = 0; this.jumps = 0; this.again(); } else if (v === 'next' && next) App.playMain(i + 1); else this.leave(); });
   },
   leave() {
     const { where } = this.job;
-    if (where === 'test') { if (this.path.length > 1 && this.run.state === 'run') Editor.trace = this.path; this.keepFlight(); const flight = this.flight; this.stop(); App.show('edit'); Editor.refresh(); if (flight) Editor.makeWavePath(flight); }
+    if (where === 'test') { if (this.path.length > 1 && this.run.state === 'run') Editor.trace = this.path; this.keepFlight(); const flight = this.flight, rec = this.job.record; if (rec) this.keepTape(); const taken = this.taken; this.stop(); App.show('edit'); Editor.refresh(); if (flight) Editor.makeWavePath(flight); if (rec && taken) Editor.takePath(taken); }
     else App.show(where === 'main' ? 'select' : where);
   }
 };
@@ -560,7 +582,7 @@ const Demo = {
     const beat = Sound.run?.which === 'menu' && Sound.music && !calmMotion.matches ? beatPulse({ bpm: MENU_SONG.bpm / 2, first: 0 }, Sound.position()) ** 2 : 0;   // the sun moves with the tune
     if (!this.on) { R.look(0, 0, f.cell, f.left, f.base); R.background(t, beat, t * 2); R.ground(t * 2 % 6); return; }
     R.look(r.x, 0, f.cell, f.left, f.base);
-    R.background(t, beat, this.shift + r.x); R.ground(); R.objects(this.cols, { time: t }); R.cube(r.x, r.y, r.angle);
+    R.background(t, beat, this.shift + r.x); R.objects(this.cols, { time: t }); R.ground(); R.cube(r.x, r.y, r.angle);
   }
 };
 
@@ -580,7 +602,7 @@ function wire() {
   const view = $('view'), click = (id, f) => { $(id).onclick = f; };
   const wake = () => { Sound.unlock(); if (!App.dialogOpen()) App.hum(); };
   addEventListener('pointerdown', wake, true); addEventListener('keydown', wake, true); addEventListener('pointerup', wake, true);
-  addEventListener('click', e => { const b = e.target.closest?.('button'); if (b && !b.matches('#e-undo, #e-redo, #e-music, #tweak button, #selbar button, #m-kin, #m-off, #g-tap, #tabs button')) Sound.fx('tap'); });
+  addEventListener('click', e => { const b = e.target.closest?.('button'); if (b && !b.matches('#e-undo, #e-redo, #e-music, #tweak button, #selbar button, #m-kin, #m-off, #g-tap, #tabs button, #pathbar button')) Sound.fx('tap'); });
 
   view.addEventListener('pointerdown', e => {
     if (App.screen === 'play') { if (e.pointerType !== 'mouse') Swipe.down(e); return; }
@@ -647,7 +669,7 @@ function wire() {
   click('m-cont', () => Editor.tune({ c: motion(Editor.tuned().first.m).c ? 0 : 1 }));
   Editor.buildPanels();
   click('m-kin', () => Editor.pickFamily()); click('m-off', () => Editor.dropMotion());
-  click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave());
+  click('p-pause', () => Play.pause()); click('p-stop', () => Play.leave()); click('p-macro', () => { if (Play.run && !Play.paused && Play.run.state !== 'won') Play.setMacros(!Play.macros); });
 
   addEventListener('resize', () => { App.R.resize(); Editor.dirty = true; if (App.screen === 'select') App.goCard(App.card, 'instant'); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { Play.pause(); Editor.playMusic(false); if (Editor.saveTimer) Editor.save(); if (App.screen === 'play' || Sound.run?.which === 'menu') Sound.stop(0.05); } else App.hum(); });
