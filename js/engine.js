@@ -84,7 +84,8 @@ function motionShare(m, x) {
 
 /* Every object type. `box` is the hitbox in the cell at rotation 0: x0, y0, x1, y1.
  * turns: true = quarter turns, 2 = only upright or upside down.
- * back: lives on a second layer, so it can share a square with a block, spike or orb.
+ * back: lives on a second layer, so it can share a square with a block, spike or orb. 2: on a third, behind that.
+ * boost: for orbs and pads that throw you, how strongly, as a share of the yellow one.
  * half: can also sit halfway between squares. Solid pieces can sit half a square higher (wave paths use it).
  * props: extra choices each one carries, with what a new one starts with. d is a length in blocks.
  * span: works over the length d, instead of all at once when it is passed. */
@@ -97,13 +98,21 @@ const TYPES = {
   'steep-b': { code: 'ld', name: 'Slope 63\u00b0, falling', kind: 'slope', box: [0, 0, 1, 2], turns: true },
   spike:  { code: 's', name: 'Spike',       kind: 'hazard', box: [0.4, 0.3, 0.6, 0.7], turns: true },
   mini:   { code: 'm', name: 'Small spike', kind: 'hazard', box: [0.4, 0.1, 0.6, 0.3], turns: true },
-  yellow: { code: 'y', name: 'Yellow orb',  kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
+  yellow: { code: 'y', name: 'Yellow orb',  kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1], boost: 1 },
+  pink:   { code: 'yk', name: 'Pink orb: lower',  kind: 'orb', box: [-0.1, -0.1, 1.1, 1.1], boost: 0.72 },
+  red:    { code: 'yr', name: 'Red orb: higher',  kind: 'orb', box: [-0.1, -0.1, 1.1, 1.1], boost: 1.38 },
   blue:   { code: 'u', name: 'Blue orb',    kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
   dash:   { code: 'd', name: 'Dash orb',    kind: 'orb',    box: [-0.1, -0.1, 1.1, 1.1] },
-  'pad-yellow': { code: 'jy', name: 'Yellow pad', kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2 },
+  'pad-yellow': { code: 'jy', name: 'Yellow pad', kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2, boost: 1 },
+  'pad-pink':   { code: 'jk', name: 'Pink pad: lower', kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2, boost: 0.68 },
+  'pad-red':    { code: 'jr', name: 'Red pad: higher', kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2, boost: 1.28 },
   'pad-blue':   { code: 'ju', name: 'Blue pad',   kind: 'pad', box: [0.12, 0, 0.88, 0.25], turns: 2 },
   pit:       { code: 'ks', name: 'Ground spikes: start', kind: 'pit',     box: [0, 0, 1, 1], back: true, turns: 2 },
   'pit-end': { code: 'ke', name: 'Ground spikes: end',   kind: 'pit',     box: [0, 0, 1, 1], back: true },
+  // up to COINS of them in a level, to be picked up on the way
+  coin:      { code: 'co', name: 'Coin',                 kind: 'coin',    box: [0.05, 0.05, 0.95, 0.95] },
+  // a dark square behind everything, which nothing touches or joins up with
+  shade:     { code: 'bd', name: 'Background block',     kind: 'deco',    box: [0, 0, 1, 1], back: 2, half: true },
   chain:     { code: 'ch', name: 'Chain',                kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true, half: true },
   light:     { code: 'cl', name: 'Beat light',           kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true, half: true },
   grass:     { code: 'cg', name: 'Grass',                kind: 'deco',    box: [0, 0, 1, 1], back: true, turns: true },
@@ -111,15 +120,15 @@ const TYPES = {
   // circle: upright spreads out from the cube, upside down closes in on it. diagonal: from the corner it points away from
   circle:    { code: 'tc', name: 'Circle glow: out or in', kind: 'trigger', box: [0, 0, 1, 1], back: true, turns: 2 },
   diagonal:  { code: 'td', name: 'Diagonal glow',        kind: 'trigger', box: [0, 0, 1, 1], back: true, turns: true },
-  // color: fades the background and ground to colour c. effect: any of EFFECTS, each one off ('-') or with a value
-  color:     { code: 'tk', name: 'Colour trigger',       kind: 'trigger', box: [0, 0, 1, 1], back: true, span: true, props: { c: '7a2bff', d: 8 } },
+  // color: fades the background (b), ground (g) and objects (o), each one on or off, to colour c. effect: any of EFFECTS, each one off ('-') or with a value
+  color:     { code: 'tk', name: 'Colour trigger',       kind: 'trigger', box: [0, 0, 1, 1], back: true, span: true, props: { c: '7a2bff', d: 8, b: '1', g: '1', o: '0' } },
   effect:    { code: 'te', name: 'Effect trigger',       kind: 'trigger', box: [0, 0, 1, 1], back: true, span: true, props: { d: 12, L: '-', W: '-', Z: '-', K: '-', F: '-', G: '-', T: '-' } },
   // passing it, at any height, makes it the place to start again from
   check:     { code: 'cp', name: 'Checkpoint',           kind: 'check',   box: [0, 0, 1, 1], back: true },
   // how a test begins: 'a' means as the portals before it would have it
   start:  { code: 'p', name: 'Test start',  kind: 'marker', box: [0, 0, 1, 1], props: { M: 'a', S: 'a', V: 'a', U: 'a' } },
   ...Object.fromEntries(Object.entries({ cube: 'gc', ship: 'gs', wave: 'gw', swing: 'gg', ball: 'gb', spider: 'gp', robot: 'gr' })
-    .map(([mode, code]) => ['to-' + mode, { code, name: MODES[mode].name + ' portal', kind: 'portal', mode, color: MODES[mode].color, box: [0.2, -1, 0.8, 2] }])),
+    .map(([mode, code]) => ['to-' + mode, { code, name: MODES[mode].name + ' portal', kind: 'portal', mode, color: MODES[mode].color, box: [0.2, -1, 0.8, 2], ...(MODES[mode].room && { props: { f: '0' } }) }])),   // f: free mode, without a floor and ceiling
   // gravity portals: only the way you fall changes, not the gamemode
   'gravity-up':   { code: 'gu', name: 'Reverse gravity portal', kind: 'gravity', grav: -1, color: '#ffd91a', box: [0.2, -1, 0.8, 2] },
   'gravity-down': { code: 'gd', name: 'Normal gravity portal',  kind: 'gravity', grav: 1,  color: '#27c4ff', box: [0.2, -1, 0.8, 2] },
@@ -132,26 +141,31 @@ const LENSES = [['Large', 4.2], ['Medium', 2.8], ['Small', 1.8]];   // radius in
 const PROPS = {
   c: v => /^[0-9a-f]{6}$/.test(v) ? v : null,
   d: v => { const n = Number(v); return isHalf(n) && n >= 0 && n <= 400 ? n : null; },
+  b: v => flag(v), g: v => flag(v), o: v => flag(v), f: v => flag(v),
   L: v => /^[-o012]$/.test(v) ? String(v) : null,                       // lens: a size from LENSES, or o to open it again
   W: v => part(v, 20, 500), Z: v => part(v, 50, 200),                   // time warp and zoom, in percent
   K: v => part(v, 1, 10), G: v => part(v, 0, 100), T: v => part(v, -45, 45),   // shake, black and white (percent), tilt (degrees)
   F: v => v === '-' || /^[0-9a-f]{6}$/.test(v) ? v : null,              // flash: its colour
   M: v => v === 'a' || MODES[v] ? v : null, S: v => /^[a01]$/.test(v) ? String(v) : null, V: v => /^[a0-4]$/.test(v) ? String(v) : null, U: v => /^(a|1|-1)$/.test(v) ? String(v) : null
 };
+function flag(v) { return v === '0' || v === '1' ? v : null; }
 function part(v, lo, hi) { if (v === '-') return v; const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi && v !== '' ? n : null; }
 /* What an effect trigger can do: its prop, its name and what it starts with when it is switched on. */
 const EFFECTS = [['L', 'Lens circle', '1'], ['W', 'Time warp', 50], ['Z', 'Zoom', 130], ['K', 'Shake', 5], ['F', 'Flash', 'ffffff'], ['G', 'Black and white', 100], ['T', 'Tilt', 10]];
 /* How deep under the ground pieces can be put. The ground stays solid; they are seen where it is hidden. */
 const DEPTH = 20;
+const COINS = 3;         // the most a level can have
+const START_GAP = 20;    // blocks there have to be between two test starts
 /* Designs a block, slope or spike can have. The key goes into level codes; '' is the usual one. */
 const DESIGNS = { '': 'Classic', t: 'Tech', m: 'Minimal', s: 'Space', b: 'Bricks', c: 'Crystal', p: 'Steel plates' };
 const canStyle = t => ['solid', 'slope', 'hazard'].includes(TYPES[t].kind);
 /* Pieces that can be given a movement: everything the player can see. */
 const canMove = t => !['trigger', 'marker', 'check'].includes(TYPES[t].kind);
-/* Colour changes at the cube's x, oldest first: each covers the ones before it by k, 0 to 1. */
-function coloursAt(list, x) {
+/* Colour changes at the cube's x, oldest first: each covers the ones before it by k, 0 to 1.
+ * what: b for those of the background, g for the ground, o for objects. */
+function coloursAt(list, x, what = 'b') {
   const out = [];
-  for (const o of list) { if (x < o.x) break; const k = o.d ? Math.min(1, (x - o.x) / o.d) : 1; if (k >= 1) out.length = 0; out.push({ c: o.c, k }); }
+  for (const o of list) { if (x < o.x) break; if ((o[what] ?? TYPES.color.props[what]) !== '1') continue; const k = o.d ? Math.min(1, (x - o.x) / o.d) : 1; if (k >= 1) out.length = 0; out.push({ c: o.c, k }); }
   return out.slice(-3);
 }
 /* All that effect triggers do at the cube's x. k: the lens, 0 fully open to 1 closed in, and size: its
@@ -210,7 +224,7 @@ class Pace {
 const TYPE_BY_CODE = Object.assign(Object.create(null), Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [t.code, k])));
 
 /* The name of the place an object takes up: its square, on its layer. */
-const placeOf = o => o.x + ',' + o.y + (TYPES[o.t].back ? '~' : '');
+const placeOf = o => o.x + ',' + o.y + '~'.repeat(TYPES[o.t].back || 0);
 
 /* Rows of ground spikes. Each start is joined to the next end on the same row (either may come
  * first); one without a partner fills its own square. x0 and x1 are the first and last squares. */
@@ -241,7 +255,7 @@ function turnBox(b, r) {
  * Each group is a type code, then x,y or x,y,rotation for every object; types with `props` add those.
  * The group mv lists the movements used, and @n after an object gives it the nth of them.
  * A dot and a letter after a type code gives a design: b.t is a block that looks like Tech.
- * op holds the level's options (scene: the background, bare: 1 if the ground is hidden), and pa, pk and pv
+ * op holds the level's options (scene: the background, bare: 1 if the ground is hidden, shot: its picture), and pa, pk and pv
  * its paths: sections, keys and how players see them (see Paths below).
  * An uploaded song is written as u, its id, ~ and its beats (see songBeats in sound.js). */
 function encodeLevel(level) {
@@ -254,7 +268,7 @@ function encodeLevel(level) {
   }
   const head = ['FD1', encodeURIComponent(level.name || 'Untitled'), level.theme || 'sunburst', level.song?.id ? 'u' + level.song.id + '~' + level.song.beats : level.song || 0];
   if (moves.length) head.push('mv ' + moves.join(' '));
-  const more = []; if (level.scene && level.scene !== 'peaks') more.push('scene:' + level.scene); if (level.bare) more.push('bare:1');
+  const more = []; if (level.scene && level.scene !== 'peaks') more.push('scene:' + level.scene); if (level.bare) more.push('bare:1'); if (level.shot) more.push('shot:' + encodeShot(level.shot));
   if (more.length) head.push('op ' + more.join(' '));
   if (level.paths) head.push(...encodePaths(level.paths));
   return head.concat(Object.entries(groups).map(([c, list]) => c + ' ' + list.join(' '))).join('|');
@@ -290,7 +304,18 @@ function decodeLevel(text) {
       cells.set(placeOf(o), o);
     }
   }
-  return { name, theme: /^[a-z]+$/.test(parts[2]) ? parts[2] : 'sunburst', song: decodeSong(parts[3]), scene: /^[a-z]+$/.test(options.scene || '') ? options.scene : 'peaks', bare: options.bare === '1', paths: decodePaths(found), objects: [...cells.values()] };
+  let coins = 0; for (const [k, o] of cells) if (o.t === 'coin' && ++coins > COINS) cells.delete(k);
+  return { name, shot: decodeShot(options.shot), theme: /^[a-z]+$/.test(parts[2]) ? parts[2] : 'sunburst', song: decodeSong(parts[3]), scene: /^[a-z]+$/.test(options.scene || '') ? options.scene : 'peaks', bare: options.bare === '1', paths: decodePaths(found), objects: [...cells.values()] };
+}
+
+/* The moment of a run that is a level's picture on its card: where the cube was, how it looked, the height of the
+ * camera and the room it was in. */
+const SHOT = ['x', 'y', 'cam', 'angle', 'mode', 'grav', 'size', 'floor', 'ceil'];
+const encodeShot = s => SHOT.map(k => k === 'mode' ? MODE_KEYS.indexOf(s.mode) : s[k] === Infinity ? '' : short(s[k], 2)).join();
+function decodeShot(text) {
+  const v = String(text || '').split(','); if (v.length !== SHOT.length) return null;
+  const s = Object.fromEntries(SHOT.map((k, i) => [k, Number(v[i])])); s.mode = MODE_KEYS[s.mode]; if (v[8] === '') s.ceil = Infinity; s.grav = s.grav < 0 ? -1 : 1;
+  return s.mode && SHOT.every(k => k === 'mode' || k === 'ceil' || Number.isFinite(s[k])) && s.x >= 0 && s.x < 12000 && Math.abs(s.y) < 300 && s.cam >= 0 && s.cam < 300 && s.size > 0.1 && s.size <= 1 && s.ceil > s.floor ? s : null;
 }
 
 /* One of the built-in songs by number, or an uploaded one: { id, beats }. */
@@ -386,7 +411,7 @@ class Run {
     let far = 0, high = 0;
     this.objects = level.objects.filter(o => o.t !== 'start').map((o, i) => {
       const b = boxOf(o);
-      const item = { t: o.t, kind: TYPES[o.t].kind, key: placeOf(o), x: o.x, y: o.y, r: o.r, i, x0: o.x + b[0], y0: o.y + b[1], x1: o.x + b[2], y1: o.y + b[3] };
+      const item = { t: o.t, kind: TYPES[o.t].kind, key: placeOf(o), x: o.x, y: o.y, r: o.r, f: o.f, i, x0: o.x + b[0], y0: o.y + b[1], x1: o.x + b[2], y1: o.y + b[3] };
       if (item.kind === 'slope') Object.assign(item, slopeShape(o.t, o.r));
       if (!['pit', 'deco', 'trigger', 'check'].includes(item.kind)) {   // the rest can touch the cube
         const m = motion(o.m);
@@ -411,6 +436,7 @@ class Run {
     this.checks = this.objects.filter(o => o.t === 'check' && (from ? o.x > s.x : o.x >= s.x)).sort((a, b) => a.x - b.x || a.y - b.y); this.nextCheck = 0;
     this.triggers = this.objects.filter(o => o.kind === 'trigger' && !TYPES[o.t].span && o.x >= s.x).sort((a, b) => a.x - b.x);
     this.nextTrigger = 0;
+    this.coins = this.objects.filter(o => o.kind === 'coin').sort((a, b) => a.x - b.x || a.y - b.y);
     this.x = this.px = s.x; this.y = this.py = Math.max(0, s.y);
     this.vy = 0;
     this.grav = 1;            // 1 pulls down, -1 pulls up
@@ -437,9 +463,13 @@ class Run {
     const mode = s.mode || before?.mode || 'cube', grav = s.grav || pull?.grav || 1;
     if (s.size ? s.size === 'mini' : small?.mini) this.size = MINI.size;
     this.speed = PHYS.speed * SPEEDS[s.speed ?? quick?.speed ?? 1][1];
-    if (mode !== 'cube' || before) { this.enter(mode, s.mode && s.mode !== before?.mode ? s.y : at?.y ?? s.y); this.grounded = s.y === this.floor; }
+    if (mode !== 'cube' || before) { const same = !s.mode || s.mode === before?.mode; this.enter(mode, same ? at?.y ?? s.y : s.y, same && at?.f === '1'); this.grounded = s.y === this.floor; }
     if (grav === -1) { this.grav = -1; this.grounded = false; this.y = this.py = s.y + 1 - this.size; }
   }
+  /* Flying or rolling without the floor and ceiling its portal would normally open. */
+  get free() { return this.ceil === Infinity && !!MODES[this.mode].room; }
+  /* Which coins it has: the first one in the level counts 1, the second 2, the third 4. */
+  get purse() { return this.coins.reduce((n, o, i) => n | (this.used.has(o.i) ? 1 << i : 0), 0); }
   get mini() { return this.size < 1; }
   get power() { return this.mini ? MINI.power : 1; }
   /* Seconds into the song. */
@@ -454,7 +484,7 @@ class Run {
   become(e) {
     Object.assign(this, e); this.px = this.x; this.py = this.y; this.pangle = this.angle; this.ride = this.objects[e.ride] || null; this.shift();
     // what is around it has been used, or not, just as if it had come this way
-    for (const o of this.near(this.x)) if (o.kind === 'orb' || o.x > this.x) this.used.delete(o.i); else if (!['solid', 'slope', 'hazard'].includes(o.kind)) this.used.add(o.i);
+    for (const o of this.near(this.x)) if (o.kind === 'coin') continue; else if (o.kind === 'orb' || o.x > this.x) this.used.delete(o.i); else if (!['solid', 'slope', 'hazard'].includes(o.kind)) this.used.add(o.i);
   }
   /* Note which rising slopes lead on to something, so that the cube is not thrown off their top. */
   joinSlopes(objects) {
@@ -500,9 +530,9 @@ class Run {
     }
   }
 
-  /* Change gamemode, as a portal at height y does. */
-  enter(mode, y) {
-    const room = roomFor(mode, y), M = MODES[mode];
+  /* Change gamemode, as a portal at height y does. free: without a floor and ceiling. */
+  enter(mode, y, free) {
+    const room = free ? null : roomFor(mode, y), M = MODES[mode];
     this.mode = mode; this.boost = 0; this.grounded = false;
     this.floor = room ? room.floor : 0; this.ceil = room ? room.ceil : Infinity;
     this.vy = Math.max(-M.maxFall, Math.min(M.maxFall, this.vy * 0.5));
@@ -599,7 +629,7 @@ class Run {
 
     // 5. Portals.
     for (const o of objects) if (o.kind === 'portal' && !this.used.has(o.i) && this.touches(o)) {
-      this.used.add(o.i); this.enter(TYPES[o.t].mode, o.y); this.on('portal', this, o);
+      this.used.add(o.i); this.enter(TYPES[o.t].mode, o.y, o.f === '1'); this.on('portal', this, o);
     }
 
     for (const o of objects) if (o.kind === 'gravity' && !this.used.has(o.i) && this.touches(o)) {
@@ -616,6 +646,7 @@ class Run {
 
     // ...pads, which work by being touched, and triggers, which work by being passed at any height
     if (this.mode !== 'wave') for (const o of objects) if (o.kind === 'pad' && !this.used.has(o.i) && this.touches(o)) this.usePad(o);
+    for (const o of objects) if (o.kind === 'coin' && !this.used.has(o.i) && this.touches(o)) { this.used.add(o.i); this.on('coin', this, o); }
     while (this.nextTrigger < this.triggers.length && this.x >= this.triggers[this.nextTrigger].x) this.on('pulse', this, this.triggers[this.nextTrigger++]);
     while (this.nextCheck < this.checks.length && this.x >= this.checks[this.nextCheck].x) this.on('check', this, this.checks[this.nextCheck++]);
 
@@ -638,7 +669,7 @@ class Run {
     const pricks = (p, dx = 0, dy = 0) => { const low = p.y + dy + (p.r ? 0.6 : 0); return hit.x < p.x1 + dx + 0.7 && hit.x + hit.w > p.x0 + dx + 0.3 && hit.y < low + 0.4 && hit.y + hit.w > low; };
     for (let row = Math.floor(hit.y); row <= Math.floor(hit.y + hit.w); row++) for (const p of this.pits.get(row) || []) if (pricks(p)) return this.die('spike');
     for (const p of this.pitMovers) { const k = motionShare(p.m, this.x); if (pricks(p, p.m.dx * k, p.m.dy * k)) return this.die('spike'); }
-    if (this.y > this.roof && this.ceil === Infinity) return this.die('space');
+    if (this.y > (this.free && !MODES[this.mode].gravity ? Math.max(this.roof, 110) : this.roof) && this.ceil === Infinity) return this.die('space');
     if (this.x + 1 >= this.endX) { this.state = 'won'; this.on('win', this); }
   }
 
@@ -682,6 +713,7 @@ class Run {
       if (up && o.y0 >= this.y + S - 0.01) to = Math.min(to, o.y0 - S);
       if (!up && o.y1 <= this.y + 0.01) to = Math.max(to, o.y1);
     }
+    if (to === Infinity) { c.fresh = false; return; }   // in free mode there may be nothing up there
     this.y = this.py = to; this.vy = 0; this.grav = -this.grav;
     this.jumped(c, 'silent'); this.grounded = true;
     this.on('teleport', this, from);
@@ -703,7 +735,7 @@ class Run {
 
   touches(o) { const S = this.size, x = this.x + (1 - S) / 2; return x < o.x1 && x + S > o.x0 && this.y < o.y1 && this.y + S > o.y0; }
 
-  /* Yellow: up = normal gravity + boost up,        down = reversed gravity + boost down.
+  /* Yellow: up = normal gravity + boost up,        down = reversed gravity + boost down. Pink and red: the same, weaker and stronger.
    * Blue:   up = reversed gravity, off at once in an almost straight line,  down = normal gravity, slammed down.
    * Dash:   while right is held, fly straight ahead; gravity stays whichever way it was. */
   useOrb(o, controls) {
@@ -711,9 +743,9 @@ class Run {
     if (o.t === 'dash') { this.dash = true; this.vy = 0; controls.rightUsed = true; this.on('orb', this, o, 'right'); return; }
     this.dash = false;
     const up = controls.dir === 'up';
-    if (o.t === 'yellow') {
+    if (TYPES[o.t].boost) {
       this.grav = up ? 1 : -1;
-      this.vy = (up ? 1 : -1) * MODES[this.mode].boost * this.power;
+      this.vy = (up ? 1 : -1) * MODES[this.mode].boost * TYPES[o.t].boost * this.power;
     } else {
       this.grav = up ? -1 : 1;
       this.vy = MODES[this.mode].maxFall * (up ? 0.72 : -1);
@@ -723,14 +755,14 @@ class Run {
     this.on('orb', this, o, controls.dir);
   }
 
-  /* Yellow: thrown away from whichever surface gravity pulls to, about twice as high as a jump.
+  /* Yellow: thrown away from whichever surface gravity pulls to, about twice as high as a jump. Pink and red: less and more.
    * Blue: gravity now pulls away from the side the pad sits on; nothing happens if it already does. */
   usePad(o) {
     const M = MODES[this.mode], blue = o.t === 'pad-blue', away = o.r & 2 ? 1 : -1;
     if (blue && this.grav === away) return;
     this.used.add(o.i);
     if (blue) { this.grav = away; this.vy = -away * M.boost * 0.6 * this.power; }
-    else this.vy = this.grav * M.boost * (M.gravity ? 1.43 : 1) * this.power;
+    else this.vy = this.grav * M.boost * (M.gravity ? 1.43 : 1) * TYPES[o.t].boost * this.power;
     this.grounded = false; this.slope = 0; this.dash = false; this.boost = 0;
     this.on('pad', this, o);
   }

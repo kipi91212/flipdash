@@ -7,7 +7,7 @@ const SongList = {
   open(use) {
     this.use = use; const file = $('u-file'), d = $('d-songs');
     this.fail(''); file.value = '';
-    $('u-pick').onclick = () => file.click();
+    $('u-pick').onclick = () => file.click(); $('u-make').onclick = () => { $('d-songs').close(); $('d-level').close(); TuneBox.open('edit', use); };
     file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) this.pick(f); };
     App.dialog('d-songs', {}, () => this.hear(null));
     d.scrollTop = 0; this.fetch(true);
@@ -35,7 +35,7 @@ const SongList = {
     if (this.error) { const again = button('btn', 'turn', 'Try again', () => this.fetch(!this.songs.length)); again.type = 'button'; box.append(el('p', 'error', this.error), again); }
     else if (this.busy) box.append(el('p', 'stat', 'Loading songs'));
     else if (this.more) { const m = button('btn', 'plus', 'Show more', () => this.fetch(false)); m.type = 'button'; box.append(m); }
-    else if (!this.songs.length) box.append(el('p', 'stat', 'Nobody has uploaded a song yet.'));
+    else if (!this.songs.length) box.append(el('p', 'stat', 'There are no songs yet. Make the first one!'));
   },
   async hear(s) {
     if (this.playing) Sound.stop();
@@ -58,6 +58,7 @@ const SongList = {
     const go = $('u-pick'); go.disabled = true; this.fail('Opening the song…');
     try {
       const bytes = await f.arrayBuffer(), buffer = await Songs.decode(bytes);
+      if (buffer.tune) throw new Error('This browser cannot play that file.');
       if (buffer.duration > Songs.MAX_SECONDS) throw new Error(`A song can be up to ${Songs.MAX_SECONDS / 60} minutes long.`);
       if (!$('d-songs').open) return;
       Songs.buffers.set('draft', buffer); this.fail('');

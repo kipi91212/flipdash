@@ -42,10 +42,20 @@ function tintTheme(c) {
   const [h, s, v] = hexHsv(c), at = (dh, ds, dv) => hsvHex(h + dh, clamp(s * ds, 0, 1), clamp(v * dv, 0, 1));
   return { sky: [at(-14, 1.1, 0.8), c, mix(at(22, 0.85, 1.15), '#ffffff', 0.3 * v)], sun: mix(c, '#ffffff', 0.35 + 0.45 * v), hills: [mix(at(6, 0.9, 1), '#ffffff', 0.08), at(-6, 1.05, 0.72), at(-14, 1.1, 0.46)], ground: [at(-10, 1.1, 0.42), at(-18, 1.1, 0.2)], edge: mix(c, '#ffffff', 0.4 + 0.4 * v) };
 }
+/* The same for blocks, slopes, spikes and decorations. */
+function objectTheme(c) {
+  const [h, s, v] = hexHsv(c), at = (dh, ds, dv) => hsvHex(h + dh, clamp(s * ds, 0, 1), clamp(v * dv, 0, 1));
+  return { ...tintTheme(c), block: [at(-4, 1.05, 0.66), at(-12, 1.1, 0.3)], hot: mix(at(4, 1, 1.25), '#ffffff', 0.12) };
+}
+const TINTS = new Map(), themeOf = c => { if (!TINTS.has(c)) { if (TINTS.size > 60) TINTS.clear(); TINTS.set(c, objectTheme('#' + c)); } return TINTS.get(c); };
+/* The colour of each orb and pad: light, middle and dark. */
+const TONES = { yellow: ['#fffbe0', '#ffd91a', '#ff9d00'], pink: ['#ffe9fa', '#ff6fd8', '#cf1f9a'], red: ['#ffe0d6', '#ff3b45', '#a80022'], blue: ['#e4fdff', '#27c4ff', '#0757f0'], dash: ['#c9ffd8', '#3dff7a', '#00a846'] };
+const toneOf = t => TONES[t.replace('pad-', '')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
 const KEY_COLORS = { up: '#2be8bb', down: '#ff8ac2', right: '#8dff9f' };   // for paths
-const VARIED = ['t', 's', 'b'];   // designs with more than one version
+const VARIED = { t: 3, s: 7, b: 4 };   // designs with more than one version, and how many
+const tinted = t => ['solid', 'slope', 'hazard', 'pit', 'deco'].includes(TYPES[t].kind);   // what colour triggers change among the objects
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 class Renderer {
@@ -54,7 +64,7 @@ class Renderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.sprites = new Map();
     this.sceneries = new Map();
-    this.colours = [];   // what colour triggers have laid over the level's own look: { c, k }, oldest first
+    this.tint();
     this.setTheme('sunburst');
     this.resize();
   }
@@ -66,6 +76,16 @@ class Renderer {
     this.h = this.canvas.height = Math.round(this.cssH * this.dpr);
     this.sceneries.clear();
   }
+
+  /* A size of its own, for pictures that are not on the page. */
+  fit(w, h) {
+    if (this.cssW === w && this.cssH === h && this.fitted) return;
+    this.fitted = true; this.cssW = w; this.cssH = h; this.w = this.canvas.width = Math.round(w * this.dpr); this.h = this.canvas.height = Math.round(h * this.dpr); this.sceneries.clear();
+  }
+
+  /* What colour triggers have laid over the level's own look by x: { c, k }, oldest first. Without a list, nothing. */
+  tint(list = [], x = 0) { this.colours = coloursAt(list, x, 'b'); this.groundColours = coloursAt(list, x, 'g'); this.objectColours = coloursAt(list, x, 'o'); }
+  groundLooks() { return [{ k: 1, t: this.theme }, ...this.groundColours.filter(q => q.k > 0).map(q => ({ k: q.k, t: themeOf(q.c) }))]; }
 
   setTheme(key, scene = 'peaks') {
     if (!Object.hasOwn(THEMES, key)) key = 'sunburst';
@@ -235,11 +255,17 @@ class Renderer {
   /* It covers whatever is under it. alpha: less than 1 lets that show through, in the editor. */
   ground(scroll = 0, alpha = 1) {
     if (this.bare || this.sy(0) > this.h) return;
-    for (const l of this.looks()) { this.ctx.globalAlpha = l.k * alpha; this.paintGround(l.t, scroll); }
+    for (const l of this.groundLooks()) { this.ctx.globalAlpha = l.k * alpha; this.paintGround(l.t, scroll); }
     this.ctx.globalAlpha = 1;
   }
   /* Draw something only where the ground is. */
   below(paint) { const c = this.ctx, y = Math.max(0, this.sy(0)); if (y >= this.h) return; c.save(); c.beginPath(); c.rect(0, y, this.w, this.h - y); c.clip(); paint(); c.restore(); }
+  /* The same for the ground and the floor and ceiling of a room (see room). */
+  covered(room, open, paint) {
+    const c = this.ctx, out = (1 - open) * 4, y = this.sy(0), top = room && room.ceil < Infinity ? this.sy(room.ceil + out) : 0, low = room && room.floor > 0 ? this.sy(room.floor - out) : this.h;
+    c.save(); c.beginPath(); if (!this.bare && y < this.h) c.rect(0, Math.max(0, y), this.w, this.h); if (top > 0) c.rect(0, 0, this.w, top); if (low < Math.min(this.h, this.bare ? this.h : y)) c.rect(0, low, this.w, (this.bare ? this.h : Math.min(this.h, y)) - low);
+    c.clip(); paint(); c.restore();
+  }
   paintGround(t, scroll) {
     const { ctx, w, h, s } = this, y = this.sy(0);
     const g = ctx.createLinearGradient(0, y, 0, y + s * 3.4);
@@ -301,12 +327,12 @@ class Renderer {
     return this.sprites.get(key);
   }
   /* k: its design, v: which of a few versions of that, so that rows do not all look the same */
-  sprite(t, r, m, k = '', v = 0) {
-    const key = t + r + '.' + m + '.' + this.s + k + v;
+  sprite(t, r, m, k = '', v = 0, c6 = '') {   // c6: the colour it has been given, if any
+    const key = t + r + '.' + m + '.' + this.s + k + v + c6, th = c6 ? themeOf(c6) : this.theme;
     let c = this.sprites.get(key);
     if (!c) {
       if (this.sprites.size > 800) this.sprites.clear();
-      c = k ? this.paintStyled(t, r, m, this.s, this.theme, k, v) : this.paintSprite(t, r, m, this.s, this.theme);
+      c = k ? this.paintStyled(t, r, m, this.s, th, k, v) : this.paintSprite(t, r, m, this.s, th);
       this.sprites.set(key, c);
     }
     return c;
@@ -330,8 +356,9 @@ class Renderer {
       tri([0.5, 0.97], [0.5, top], [R, 0.97]); g.fillStyle = mix(th.block[1], INK, 0.35); g.fill();
       const f = g.createLinearGradient(0, s, 0, s * (t === 'spike' ? 0.5 : 0.7)); f.addColorStop(0, rgba(th.hot, 0.95)); f.addColorStop(1, rgba(th.hot, 0));
       tri([l, 0.97], [0.5, top], [R, 0.97]); g.fillStyle = f; g.fill();
-    } else if (t === 'yellow' || t === 'blue') {
-      const [hi, mid, lo] = t === 'yellow' ? ['#fffbe0', '#ffd91a', '#ff9d00'] : ['#e4fdff', '#27c4ff', '#0757f0'], q = s / 2;
+    } else if (TYPES[t].kind === 'orb' && t !== 'dash') {
+      const [hi, mid, lo] = toneOf(t), q = s / 2, big = t === 'pink' ? 0.88 : t === 'red' ? 1.06 : 1;
+      if (big !== 1) { g.translate(q, q); g.scale(big, big); g.translate(-q, -q); }
       const glow = g.createRadialGradient(q, q, s * 0.2, q, q, s * 0.95);
       glow.addColorStop(0, rgba(mid, 0.75)); glow.addColorStop(1, rgba(mid, 0)); g.fillStyle = glow; g.fillRect(-q, -q, s * 2, s * 2);
       g.fillStyle = INK; g.beginPath(); g.arc(q, q, s * 0.4, 0, 7); g.fill();
@@ -340,9 +367,17 @@ class Renderer {
       b.addColorStop(0, hi); b.addColorStop(0.45, mid); b.addColorStop(1, lo); g.fillStyle = b; g.beginPath(); g.arc(q, q, s * 0.29, 0, 7); g.fill();
       // it can be used both ways: one arrow up, one arrow down
       g.lineCap = g.lineJoin = 'round';
-      for (const d of [-1, 1]) for (const [col, wd] of [[INK, 0.17], ['#fff', 0.085]]) {
-        g.strokeStyle = col; g.lineWidth = s * wd; g.beginPath(); g.moveTo(q - s * 0.15, q + d * s * 0.56); g.lineTo(q, q + d * s * 0.7); g.lineTo(q + s * 0.15, q + d * s * 0.56); g.stroke();
+      for (const d of [-1, 1]) for (const [col, wd] of [[INK, 0.17], ['#fff', 0.085]]) for (const up of t === 'red' ? [-0.05, 0.11] : [0]) {   // two for the strong one
+        g.strokeStyle = col; g.lineWidth = s * wd; g.beginPath(); g.moveTo(q - s * 0.15, q + d * s * (0.56 + up)); g.lineTo(q, q + d * s * (0.7 + up)); g.lineTo(q + s * 0.15, q + d * s * (0.56 + up)); g.stroke();
       }
+    } else if (t === 'coin') {
+      const q = s / 2, glow = g.createRadialGradient(q, q, s * 0.2, q, q, s * 0.9), disc = (r, f) => { g.fillStyle = f; g.beginPath(); g.arc(q, q, r * s, 0, 7); g.fill(); };
+      glow.addColorStop(0, 'rgba(255,190,30,.7)'); glow.addColorStop(1, 'rgba(255,190,30,0)'); g.fillStyle = glow; g.fillRect(-q, -q, s * 2, s * 2);
+      const f = g.createLinearGradient(q - s * 0.3, q - s * 0.35, q + s * 0.3, q + s * 0.35); f.addColorStop(0, '#fff3a8'); f.addColorStop(0.45, '#ffc21f'); f.addColorStop(1, '#e07a00');
+      disc(0.47, INK); disc(0.42, '#fff'); disc(0.37, f); disc(0.27, '#c76a00'); disc(0.25, f);
+      g.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, r = (i % 2 ? 0.085 : 0.19) * s; g.lineTo(q + Math.sin(a) * r, q - Math.cos(a) * r); } g.closePath(); g.lineJoin = 'round'; g.lineWidth = s * 0.05; g.strokeStyle = '#a85200'; g.stroke(); g.fillStyle = '#fff'; g.fill();
+    } else if (t === 'shade') {   // no outline, and only a hint of each square
+      g.fillStyle = mix(th.block[1], INK, 0.55); g.fillRect(0, 0, s, s); g.fillStyle = rgba(th.block[0], 0.16); g.beginPath(); g.roundRect(s * 0.14, s * 0.14, s * 0.72, s * 0.72, s * 0.1); g.fill();
     } else if (t === 'dash') {
       const q = s / 2, glow = g.createRadialGradient(q, q, s * 0.2, q, q, s * 0.95);
       glow.addColorStop(0, 'rgba(61,255,122,.75)'); glow.addColorStop(1, 'rgba(61,255,122,0)'); g.fillStyle = glow; g.fillRect(-q, -q, s * 2, s * 2);
@@ -356,11 +391,11 @@ class Renderer {
       this.paintPit(g, s, m === 255 ? 0 : m, th);
       if (r === 2) { g.translate(s, s); g.rotate(Math.PI); }   // the flag stays upright
       if (m === 255) this.paintTag(g, s, t === 'pit' ? 1 : -1);
-    } else if (t === 'pad-yellow' || t === 'pad-blue') {
-      const [hi, mid, lo] = t === 'pad-yellow' ? ['#fffbe0', '#ffd91a', '#ff9d00'] : ['#e4fdff', '#27c4ff', '#0757f0'];
+    } else if (TYPES[t].kind === 'pad') {
+      const [hi, mid, lo] = toneOf(t), low = t === 'pad-pink' ? 0.06 : t === 'pad-red' ? -0.05 : 0;   // the stronger, the taller
       const glow = g.createRadialGradient(s / 2, s, 0, s / 2, s, s * 0.75); glow.addColorStop(0, rgba(mid, 0.8)); glow.addColorStop(1, rgba(mid, 0));
       g.fillStyle = glow; g.fillRect(-s * 0.3, s * 0.2, s * 1.6, s * 0.8);
-      const cap = (k, c) => { g.fillStyle = c; g.beginPath(); g.roundRect(s * (0.08 + k), s * (0.74 + k), s * (0.84 - 2 * k), s * (0.26 - k), [s * (0.17 - k), s * (0.17 - k), 0, 0]); g.fill(); };
+      const cap = (k, c) => { g.fillStyle = c; g.beginPath(); g.roundRect(s * (0.08 + k), s * (0.74 + low + k), s * (0.84 - 2 * k), s * (0.26 - low - k), [s * (0.17 - k), s * (0.17 - k), 0, 0]); g.fill(); };
       const f = g.createLinearGradient(0, s * 0.8, 0, s); f.addColorStop(0, hi); f.addColorStop(0.35, mid); f.addColorStop(1, lo);
       cap(0, INK); cap(0.035, '#fff'); cap(0.075, f);
     } else if (t === 'chain') {
@@ -492,31 +527,39 @@ class Renderer {
     }
     let seed = 71 + v * 137; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, line = (a, b) => { g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); };
     const neon = mix(th.hot, '#ffffff', 0.18), look = {
-      t: { rim: neon, wide: 0.075, glow: [neon, 0.55, 0.36] }, m: { rim: mix(th.block[0], th.edge, 0.72), wide: 0.045 }, s: { rim: '#aab4ff', wide: 0.055, glow: ['#7c6bff', 0.38, 0.3] },
-      b: { rim: mix(th.edge, th.block[0], 0.12), wide: 0.075 }, c: { rim: '#ffffff', wide: 0.05, glow: [mix(th.hot, '#ffffff', 0.5), 0.3, 0.26] }, p: { rim: '#eef2f7', wide: 0.07 }
+      t: { rim: neon, wide: 0.085, glow: [neon, 0.85, 0.46], shine: 0.5 }, m: { rim: mix(th.block[0], th.edge, 0.72), wide: 0.045 }, s: { rim: '#dfe3ff', wide: 0.065, glow: ['#8a6bff', 0.85, 0.46], shine: 0.5 },
+      b: { rim: mix(th.edge, '#ffffff', 0.25), wide: 0.085, glow: [mix(th.hot, th.edge, 0.35), 0.62, 0.42], shine: 0.34 }, c: { rim: '#ffffff', wide: 0.05, glow: [mix(th.hot, '#ffffff', 0.5), 0.3, 0.26] }, p: { rim: '#eef2f7', wide: 0.07 }
     }[k];
-    if (look.glow) { const [col, a, d] = look.glow; for (const [p, q, nx, ny] of edges) { const f = g.createLinearGradient(p[0], p[1], p[0] + nx * d * s, p[1] + ny * d * s); f.addColorStop(0, rgba(col, a)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.lineTo(q[0] + nx * d * s, q[1] + ny * d * s); g.lineTo(p[0] + nx * d * s, p[1] + ny * d * s); g.fill(); } }
+    if (look.glow) { const [col, a, d] = look.glow; for (const [p, q, nx, ny] of edges) { const f = g.createLinearGradient(p[0], p[1], p[0] + nx * d * s, p[1] + ny * d * s); f.addColorStop(0, rgba(col, a)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.lineTo(q[0] + nx * d * s, q[1] + ny * d * s); g.lineTo(p[0] + nx * d * s, p[1] + ny * d * s); g.fill(); }
+      // round the outside corners, so that the light has no gaps
+      if (look.shine && t === 'block') for (const [x, y, dx, dy, a1, b1, open] of [[w, 0, 1, -1, 1, 2, 16], [w, h, 1, 1, 4, 2, 32], [0, h, -1, 1, 4, 8, 64], [0, 0, -1, -1, 1, 8, 128]]) if (m & a1 && m & b1 && m & open) { const q = d * s, f = g.createRadialGradient(x, y, 0, x, y, q); f.addColorStop(0, rgba(col, a)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.fillRect(dx > 0 ? x : x - q, dy > 0 ? y : y - q, q, q); } }
     g.save(); g.clip(shape); const fill = f => { g.fillStyle = f; g.fillRect(0, 0, w, h); }, cells = paint => { for (let i = 0; i < w; i += s) for (let j = 0; j < h; j += s) { g.save(); g.translate(i, j); paint(); g.restore(); } };
-    if (k === 't') {   // a dark board with glowing traces
-      fill(mix(th.block[1], '#060713', 0.62)); g.lineCap = g.lineJoin = 'round';
-      if (!spike) cells(() => {
-        g.strokeStyle = rgba(neon, 0.1); g.lineWidth = s * 0.02; for (const q of [0.25, 0.5, 0.75]) { line([q * s, 0], [q * s, s]); line([0, q * s], [s, q * s]); }
-        for (const pts of [[[0, 0.25], [0.3, 0.25], [0.5, 0.45], [0.5, 0.7]], [[1, 0.5], [0.75, 0.5], [0.5, 0.75], [0.25, 0.75]], [[0.25, 1], [0.25, 0.6], [0.6, 0.25], [0.8, 0.25]]].filter((_, i) => i === v || i === (v + 1) % 3 && v)) {
-          g.strokeStyle = rgba(neon, 0.22); g.lineWidth = s * 0.12; g.beginPath(); for (const p of pts) g.lineTo(p[0] * s, p[1] * s); g.stroke(); g.strokeStyle = rgba(neon, 0.8); g.lineWidth = s * 0.035; g.stroke();
-          const e = pts.at(-1); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(e[0] * s, e[1] * s, s * 0.05, 0, 7); g.fill();
-        }
-      });
-      else { const f = g.createLinearGradient(0, s, 0, 0); f.addColorStop(0, rgba(neon, 0.75)); f.addColorStop(0.7, rgba(neon, 0)); fill(f); }
+    if (k === 't') {   // a dark board with glowing traces, which carry on into the next block
+      fill(mix(th.block[1], '#04050f', 0.8)); g.lineCap = g.lineJoin = 'round';
+      if (spike) { const f = g.createLinearGradient(0, s, 0, 0); f.addColorStop(0, rgba(neon, 0.95)); f.addColorStop(0.75, rgba(neon, 0.05)); fill(f); }
+      else {
+        cells(() => { g.strokeStyle = rgba(neon, 0.13); g.lineWidth = s * 0.02; for (const q of [0.25, 0.5, 0.75]) { line([q * s, 0], [q * s, s]); line([0, q * s], [s, q * s]); } });
+        this.traces(g, t, r, m, s, w, h, v, neon);
+      }
     } else if (k === 'm') fill(spike ? mix(th.hot, th.block[0], 0.25) : th.block[0]);
     else if (k === 's') {   // a window on the night sky
-      fill('#120b36'); cells(() => {
-        for (const col of ['#5b3bd6', '#c13fb4']) { const x = (0.3 + rnd() * 0.4) * s, y = (0.3 + rnd() * 0.4) * s, f = g.createRadialGradient(x, y, 0, x, y, s * 0.3); f.addColorStop(0, rgba(col, 0.42)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.fillRect(0, 0, s, s); }
-        for (let i = 0; i < 9; i++) { const q = s * (0.012 + rnd() * 0.02); g.fillStyle = rgba(i % 4 ? '#ffffff' : '#ffe08a', 0.5 + rnd() * 0.5); g.beginPath(); g.arc((0.08 + rnd() * 0.84) * s, (0.08 + rnd() * 0.84) * s, q, 0, 7); g.fill(); }
-        const x = (0.25 + rnd() * 0.5) * s, y = (0.25 + rnd() * 0.5) * s; g.fillStyle = '#ffffff'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, q = s * (i % 2 ? 0.018 : 0.085); g.lineTo(x + Math.sin(a) * q, y - Math.cos(a) * q); } g.fill();
+      fill('#05021a'); cells(() => {
+        for (const col of ['#6a3dff', '#ff3fc0', '#1fb6ff'].slice(v % 2, 2 + v % 2)) { const x = (0.32 + rnd() * 0.36) * s, y = (0.32 + rnd() * 0.36) * s, f = g.createRadialGradient(x, y, 0, x, y, s * 0.32); f.addColorStop(0, rgba(col, 0.75)); f.addColorStop(0.5, rgba(col, 0.28)); f.addColorStop(1, rgba(col, 0)); g.fillStyle = f; g.fillRect(0, 0, s, s); }
+        for (let i = 0; i < 11; i++) { const q = s * (0.013 + rnd() * 0.022); g.fillStyle = rgba(i % 4 ? '#ffffff' : '#ffe08a', 0.7 + rnd() * 0.3); g.beginPath(); g.arc((0.08 + rnd() * 0.84) * s, (0.08 + rnd() * 0.84) * s, q, 0, 7); g.fill(); }
+        for (const big of v === 1 ? [0.1] : [0.13, 0.07]) {   // stars that shine
+          const x = (0.24 + rnd() * 0.52) * s, y = (0.24 + rnd() * 0.52) * s, f = g.createRadialGradient(x, y, 0, x, y, s * big * 1.6); f.addColorStop(0, 'rgba(210,220,255,.85)'); f.addColorStop(1, 'rgba(150,130,255,0)'); g.fillStyle = f; g.fillRect(0, 0, s, s);
+          g.fillStyle = '#ffffff'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, q = s * (i % 2 ? big * 0.2 : big); g.lineTo(x + Math.sin(a) * q, y - Math.cos(a) * q); } g.fill();
+        }
       });
       if (spike) { const f = g.createLinearGradient(0, s, 0, 0); f.addColorStop(0, 'rgba(255,95,210,.7)'); f.addColorStop(0.8, 'rgba(255,95,210,0)'); fill(f); }
     } else if (k === 'b') {
-      const brick = mix(th.block[0], th.hot, 0.22); fill(mix(th.block[1], INK, 0.45)); cells(() => { for (let i = 0; i < 4; i++) for (let j = -1; j < 3; j++) { g.fillStyle = mix(brick, (i * 3 + j * 5 + v) % 3 ? th.block[1] : th.edge, [0.05, 0.2, 0.12][(i + j + 3) % 3]); g.fillRect((j + (i % 2) * 0.5) * s * 0.5 + s * 0.018, (i + 0.07) * s / 4, s * 0.464, s * 0.215); } });
+      const brick = mix(th.block[0], th.hot, 0.38), lit = mix(th.hot, th.edge, 0.3); fill(mix(th.block[1], '#05000a', 0.72));
+      cells(() => { for (let i = 0; i < 4; i++) for (let j = -1; j < 2; j++) {
+        const cut = i % 2 && j, x = (j + (i % 2) * 0.5) * s * 0.5 + s * 0.022, y = (i + 0.09) * s / 4, W = s * 0.456, H = s * 0.205, n = (i * 3 + j * 5 + v * 2 + 9) % 6;   // cut: shared with the block beside it, so always the same
+        const glows = !spike && !cut && n === (v ? 1 : 4), col = glows ? lit : cut ? mix(brick, th.block[1], 0.25) : mix(brick, n % 2 ? th.block[1] : th.edge, [0.1, 0.5, 0.2, 0.3, 0.1, 0.42][n]);
+        if (glows) { const f = g.createRadialGradient(x + W / 2, y + H / 2, 0, x + W / 2, y + H / 2, s * 0.36); f.addColorStop(0, rgba(lit, 0.75)); f.addColorStop(1, rgba(lit, 0)); g.fillStyle = f; g.fillRect(0, 0, s, s); }
+        g.fillStyle = col; g.fillRect(x, y, W, H); g.fillStyle = rgba('#ffffff', glows ? 0.6 : 0.3); g.fillRect(x, y, W, Math.max(1, s * 0.028)); g.fillStyle = rgba('#05000a', 0.38); g.fillRect(x, y + H - s * 0.035, W, s * 0.035);
+      } });
     } else if (k === 'c') {
       const base = mix(th.hot, '#ffffff', 0.35); fill(mix(base, th.block[0], 0.35)); cells(() => { for (const [a, col, q] of [[[[0, 0], [0.55, 0.4], [0, 1]], '#ffffff', 0.34], [[[0, 0], [1, 0], [0.55, 0.4]], '#ffffff', 0.55], [[[1, 0], [1, 1], [0.55, 0.4]], th.block[0], 0.35], [[[0, 1], [1, 1], [0.55, 0.4]], th.block[0], 0.6]]) { g.fillStyle = rgba(col, q); g.beginPath(); for (const p of a) g.lineTo(p[0] * s, p[1] * s); g.fill(); } });
     } else if (k === 'p') {   // riveted plates
@@ -527,10 +570,44 @@ class Renderer {
       });
       if (spike) { g.fillStyle = rgba(INK, 0.35); g.fillRect(s / 2, 0, s, s); g.fillStyle = rgba(th.hot, 0.6); g.fillRect(0, s * 0.8, s, s * 0.2); }
     }
+    if (look.shine && !spike) for (const [p, , nx, ny] of edges) { const q = s * 0.3, f = g.createLinearGradient(p[0], p[1], p[0] - nx * q, p[1] - ny * q); f.addColorStop(0, rgba(look.glow[0], look.shine)); f.addColorStop(1, rgba(look.glow[0], 0)); fill(f); }   // the same light inside
     const lw = Math.max(1.5, s * look.wide * (spike ? 1.25 : 1)); g.lineCap = 'square'; g.strokeStyle = spike && k !== 't' ? '#ffffff' : look.rim; g.lineWidth = lw * 2; for (const [p, q] of edges) line(p, q);
     if (k === 't') { g.strokeStyle = '#ffffff'; g.lineWidth = lw * 0.7; for (const [p, q] of edges) line(p, q); }
     if (t === 'block') { g.fillStyle = look.rim; [[w, 0, 1, 2, 16], [w, h, 4, 2, 32], [0, h, 4, 8, 64], [0, 0, 1, 8, 128]].forEach(([x, y, a, b, open]) => { if (!(m & a) && !(m & b) && m & open) g.fillRect(x ? x - lw : 0, y ? y - lw : 0, lw, lw); }); }   // inside corners
     g.restore(); return c;
+  }
+  /* The traces of a Tech block. On every side that has a neighbour two of them leave at the same places the
+   * neighbour's come in, so they run on through the whole shape; where a side is open they end in a light. */
+  traces(g, t, r, m, s, w, h, v, neon) {
+    const runs = [], lights = [], A = 0.3, B = 0.7, run = (...p) => runs.push(p), light = (x, y) => lights.push([x, y]);
+    if (TYPES[t].kind === 'slope') {
+      const q = slopeShape(t, r), low = q.corner < 2, right = q.corner === 0 || q.corner === 3, W = w / s, H = h / s, tall = x => { const k = right ? x / W : 1 - x / W; return k * H; }, wide = y => { const k = low ? y / H : 1 - y / H; return k * W; };
+      if (!(m & 1)) for (let i = 0; i < W; i++) for (const a of [A, B]) { const x = i + a, d = tall(x) * 0.5; if (d < 0.2) continue; run([x, low ? H : 0], [x, low ? H - d : d]); light(x, low ? H - d : d); }
+      if (!(m & 2)) for (let j = 0; j < H; j++) for (const a of [A, B]) { const y = j + a, d = wide(y) * 0.32; if (d < 0.14) continue; run([right ? W : 0, y], [right ? W - d : d, y]); light(right ? W - d : d, y); }
+    } else if (t === 'slab') {
+      run([m & 8 ? 0.22 : 0, 0.25], [m & 2 ? 0.78 : 1, 0.25]); if (m & 8) light(0.22, 0.25); if (m & 2) light(0.78, 0.25); if (!(m & 8) && !(m & 2) && v === 1) light(0.5, 0.25);
+    } else {
+      const on = { U: !(m & 1), R: !(m & 2), D: !(m & 4), L: !(m & 8) }, at = { U: a => [a, 0], D: a => [a, 1], L: a => [0, a], R: a => [1, a] };
+      // which ends belong together in each of the three versions, and the corner between them
+      const sets = [
+        [['L', A, 'U', A], ['R', B, 'D', B], ['L', B, 'D', A], ['U', B, 'R', A]],
+        [['L', A, 'R', A], ['L', B, 'D', A], ['R', B, 'D', B], ['U', A, 'U', B]],
+        [['U', A, 'D', A], ['U', B, 'R', A], ['D', B, 'R', B], ['L', A, 'L', B]]
+      ][v];
+      const inward = { U: [0, 1], D: [0, -1], L: [1, 0], R: [-1, 0] }, step = (S, a, d) => { const p = at[S](a), n = inward[S]; return [p[0] + n[0] * d, p[1] + n[1] * d]; };
+      for (const [S, a, T, b] of sets) {
+        if (on[S] && on[T]) {
+          if (S === T) { run(step(S, a, 0), step(S, a, 0.14), step(S, 0.5, 0.34), step(T, b, 0.14), step(T, b, 0)); light(...step(S, 0.5, 0.34)); }
+          else if (inward[S][0] === -inward[T][0] && inward[S][1] === -inward[T][1]) run(at[S](a), at[T](b));
+          else { const d = Math.min(S === 'L' ? b : S === 'R' ? 1 - b : S === 'U' ? b : 1 - b, 0.3); run(at[S](a), step(S, a, d - 0.12 > 0 ? d - 0.12 : 0.1), step(T, b, d - 0.12 > 0 ? d - 0.12 : 0.1), at[T](b)); }
+        } else for (const [q, z] of [[S, a], [T, b]]) if (on[q]) { run(at[q](z), step(q, z, 0.3)); light(...step(q, z, 0.3)); }
+      }
+      if (!on.U && !on.R && !on.D && !on.L) {   // on its own: a chip
+        run([0.34, 0.34], [0.66, 0.34], [0.66, 0.66], [0.34, 0.66], [0.34, 0.34]); for (const q of [[0.5, 0.2], [0.8, 0.5], [0.5, 0.8], [0.2, 0.5]]) { run(q, [0.5 + (q[0] - 0.5) * 0.53, 0.5 + (q[1] - 0.5) * 0.53]); light(...q); } light(0.5, 0.5);
+      }
+    }
+    for (const [wide, c] of [[0.2, rgba(neon, 0.16)], [0.12, rgba(neon, 0.34)], [0.055, mix(neon, '#ffffff', 0.25)], [0.02, '#ffffff']]) { g.strokeStyle = c; g.lineWidth = s * wide; for (const p of runs) { g.beginPath(); for (const q of p) g.lineTo(q[0] * s, q[1] * s); g.stroke(); } }
+    for (const [x, y] of lights) { const f = g.createRadialGradient(x * s, y * s, 0, x * s, y * s, s * 0.2); f.addColorStop(0, rgba(neon, 0.9)); f.addColorStop(1, rgba(neon, 0)); g.fillStyle = f; g.fillRect((x - 0.2) * s, (y - 0.2) * s, s * 0.4, s * 0.4); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x * s, y * s, s * 0.06, 0, 7); g.fill(); }
   }
   /* Fill the rows of ground spikes. With `enter` they grow out of the floor at the right edge. */
   pits(spans, enter, hide, at) {
@@ -540,8 +617,8 @@ class Renderer {
       const Y = this.sy(p.y + dy);
       if (Y < -s || Y > this.h + s * 2 || (hide && p.keys.some(k => hide.has(k)))) continue;
       for (let x = Math.max(a, p.x0); x <= Math.min(b, p.x1); x++) {
-        const k = enter && !calmMotion.matches ? clamp((this.x1 - x - dx) / 1.4, 0, 1) : 1, c = this.sprite('pit', p.r, x % 3);
-        if (k > 0) ctx.drawImage(c, s / 2, s / 2, s, s, this.sx(x + dx), p.r ? Y - s : Y - s * k, s, s * k);
+        const k = enter && !calmMotion.matches ? clamp((this.x1 - x - dx) / 1.4, 0, 1) : 1, c = c6 => this.sprite('pit', p.r, x % 3, '', 0, c6);
+        if (k > 0) this.layers('pit', c6 => ctx.drawImage(c(c6), s / 2, s / 2, s, s, this.sx(x + dx), p.r ? Y - s : Y - s * k, s, s * k));
       }
     }
   }
@@ -679,8 +756,18 @@ class Renderer {
   }
   /* Draw an object's sprite centred on square (x, y). */
   stamp(t, r, m, x, y, scale = 1, k = '') {
-    const c = this.sprite(t, r, m, k, k && VARIED.includes(k) ? Math.abs(Math.floor(x) * 5 + Math.floor(y) * 3) % 3 : 0), w = c.width * scale, h = c.height * scale;
-    this.ctx.drawImage(c, this.sx(x) + this.s / 2 - w / 2, this.sy(y) - this.s / 2 - h / 2, w, h);
+    const a = Math.floor(x), b = Math.floor(y), v = VARIED[k] ? Math.abs(a * 5 + b * 7 + (a * a * b) % 11) % VARIED[k] : 0;
+    this.layers(t, c6 => {
+      const c = this.sprite(t, r, m, k, v, c6), w = c.width * scale, h = c.height * scale;
+      this.ctx.drawImage(c, this.sx(x) + this.s / 2 - w / 2, this.sy(y) - this.s / 2 - h / 2, w, h);
+    });
+  }
+  /* Draw something as it is, and over that in every colour it is turning to. */
+  layers(t, draw) {
+    const list = this.objectColours, a = this.ctx.globalAlpha; if (!list.length || !tinted(t)) return draw('');
+    if (!(list[0].k >= 1)) draw('');
+    for (const q of list) if (q.k > 0) { this.ctx.globalAlpha = a * Math.min(1, q.k); draw(q.c); }
+    this.ctx.globalAlpha = a;
   }
 
   /* Shading depends only on the distance to the nearest open side or inside corner, and is the
@@ -722,14 +809,14 @@ class Renderer {
    * at: the cube's x, which decides where moving pieces are (null: everything where it was built) */
   objects(cols, { used, reached, pulse = 0, time = 0, enter = false, hide, markers = false, at = null } = {}) {
     const { ctx, s } = this, a = Math.max(0, Math.floor(this.x0) - 1), b = Math.ceil(this.x1) + 1;
-    // back to front: decorations and ground spikes, then orbs, spikes and so on, then blocks, then the editor's markers
-    const depth = o => ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, check: 0, solid: 2, slope: 2 }[TYPES[o.t].kind] ?? 1;
+    // back to front: background blocks, decorations and ground spikes, then orbs, spikes and so on, then blocks, then the editor's markers
+    const depth = o => o.t === 'shade' ? -1 : ['trigger', 'marker', 'pit'].includes(TYPES[o.t].kind) ? 3 : { deco: 0, check: 0, solid: 2, slope: 2 }[TYPES[o.t].kind] ?? 1;
     const moved = [];
     for (const q of cols.movers) {
       const mv = motion(q.o.m), k = at == null ? 0 : motionShare(mv, at), x = q.o.x + mv.dx * k, y = q.o.y + mv.dy * k;
       if (x > a - 2 && x < b + 1) moved.push({ o: { ...q.o, x, y }, m: q.m, key: placeOf(q.o) });
     }
-    for (const pass of markers ? [0, 1, 2, 3] : [0, 1, 2]) for (let x = a; x <= b + 1; x++) {
+    for (const pass of markers ? [-1, 0, 1, 2, 3] : [-1, 0, 1, 2]) for (let x = a; x <= b + 1; x++) {
       if (pass === 1 && x === a) this.pits(cols.pits, enter, hide, at);
       const col = x > b ? moved : cols.get(x);   // the moving ones come last, in front
       if (!col) continue;
@@ -743,15 +830,22 @@ class Renderer {
         if (Y < -s * 2.5 || Y > this.h + s * 2.5) continue;
         if (spent) ctx.globalAlpha = 0.3;
         if (TYPES[o.t].kind === 'pit') { const c = this.tagSprite(o.t); ctx.drawImage(c, this.sx(o.x), this.sy(o.y + 1)); continue; }
-        this.stamp(o.t, o.r, o.t === 'check' ? (!reached || reached.has(key) ? 1 : 0) : m, o.x, o.y, k2, o.k);
+        if (o.t === 'coin') {   // turning round and round, and gone once it has been picked up
+          if (used && used.has(key)) continue;
+          const c = this.sprite('coin', 0, 255), w = c.width * size * (1 + pulse * 0.08), turn = calmMotion.matches || !time ? 1 : Math.cos(time * 3.2 + o.x), wide = w * Math.max(0.16, Math.abs(turn));
+          ctx.drawImage(c, X - wide / 2, Y - w / 2, wide, w);
+        } else this.stamp(o.t, o.r, o.t === 'check' ? (!reached || reached.has(key) ? 1 : 0) : m, o.x, o.y, k2, o.k);
         if (o.t === 'color') { ctx.save(); ctx.translate(X - s / 2, Y - s / 2); this.paintDrop(ctx, s, o.c); ctx.restore(); }
+        if (markers && o.f === '1') for (const d of [-1, 1]) for (const [c, w] of [[INK, 0.24], ['#fff', 0.11]]) {   // a portal to free mode: open above and below
+          const y = Y + d * s * 1.72; ctx.strokeStyle = c; ctx.lineWidth = s * w; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(X - s * 0.26, y - d * s * 0.2); ctx.lineTo(X, y); ctx.lineTo(X + s * 0.26, y - d * s * 0.2); ctx.stroke();
+        }
         if (markers && o.m) { ctx.fillStyle = '#2be8bb'; ctx.strokeStyle = INK; ctx.lineWidth = s * 0.05; ctx.beginPath(); ctx.moveTo(X + s * 0.26, Y - s * 0.46); ctx.lineTo(X + s * 0.46, Y - s * 0.31); ctx.lineTo(X + s * 0.26, Y - s * 0.16); ctx.closePath(); ctx.fill(); ctx.stroke(); }   // it has a movement
         if (o.t === 'light' && !calmMotion.matches) {   // swells with the music
           const [dx, dy] = [[0, -0.2], [0.2, 0], [0, 0.2], [-0.2, 0]][o.r], R = s * (0.2 + pulse * 0.32);
           ctx.fillStyle = rgba(this.theme.sun, 0.25 + pulse * 0.3); ctx.beginPath(); ctx.arc(X + dx * s, Y + dy * s, R, 0, 7); ctx.fill();
         }
         if (TYPES[o.t].kind === 'pad' && !calmMotion.matches) {   // sparks rising from it
-          ctx.fillStyle = o.t === 'pad-yellow' ? '#ffe75e' : '#7fe0ff';
+          ctx.fillStyle = mix(toneOf(o.t)[1], '#ffffff', 0.35);
           for (let i = 0; i < 3; i++) { const p = (time * 1.3 + i / 3 + o.x * 0.17) % 1, d = s * 0.1 * (1 - p), up = (0.3 - p * 0.75) * (o.r ? -1 : 1); ctx.globalAlpha = 1 - p; ctx.fillRect(X + (i - 1) * s * 0.24 - d / 2, Y + up * s - d / 2, d, d); }
         }
         if (o.t === 'dash' && !spent && !calmMotion.matches) {   // wind rushing through it
@@ -831,7 +925,7 @@ class Renderer {
   }
   /* The floor and ceiling of a gamemode's space. `open` runs from 0 to 1 as they slide in. */
   room(floor, ceil, open) {
-    const { ctx, w, h, s } = this, looks = this.looks(), t = { edge: this.blend(looks, l => l.edge), ground: [0, 1].map(i => this.blend(looks, l => l.ground[i])) }, slab = (y, dir) => {
+    const { ctx, w, h, s } = this, looks = this.groundLooks(), t = { edge: this.blend(looks, l => l.edge), ground: [0, 1].map(i => this.blend(looks, l => l.ground[i])) }, slab = (y, dir) => {
       const Y = this.sy(y), g = ctx.createLinearGradient(0, Y, 0, Y + dir * s * 3);
       g.addColorStop(0, t.ground[0]); g.addColorStop(1, t.ground[1]); ctx.fillStyle = g;
       ctx.fillRect(0, dir > 0 ? Y : 0, w, dir > 0 ? Math.max(0, h - Y) : Math.max(0, Y));
@@ -907,42 +1001,51 @@ class Renderer {
     if (t === 'color' && props) { const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, s / 2, s / 2); this.paintDrop(g, s, props.c); }
     canvas.width = canvas.height = Math.round(px * d);
     const { w, h } = footprint({ t, r });
+    if (t === 'shade') { const g = canvas.getContext('2d'), n = s * 1.16; g.fillStyle = '#d9a9e0'; g.beginPath(); g.roundRect((canvas.width - n) / 2, (canvas.height - n) / 2, n, n, s * 0.14); g.fill(); }   // dark on dark otherwise
     canvas.getContext('2d').drawImage(pic, (canvas.width - pic.width - (w - 1) * s) / 2, (canvas.height - pic.height + (h - 1) * s) / 2);
   }
-  static miniature(canvas, level) {
-    const th = THEMES[Object.hasOwn(THEMES, level.theme) ? level.theme : 'sunburst'], w = canvas.width = Math.round((canvas.clientWidth || 320) * 2), h = canvas.height = Math.round((canvas.clientHeight || 120) * 2), g = canvas.getContext('2d');
-    const scene = SCENES[Object.hasOwn(SCENES, level.scene || '') ? level.scene : 'peaks'], sky = g.createLinearGradient(0, 0, 0, h); th.sky.forEach((c, i) => sky.addColorStop(i / 2, scene.sky ? mix(c, ...scene.sky) : c)); g.fillStyle = sky; g.fillRect(0, 0, w, h);
-    const rows = 10, s = h / (rows + 1.6), base = h - s * 1.6, cols = w / s;
-    if (scene.stars) { g.fillStyle = '#fff'; for (let i = 0; i < 60; i++) g.fillRect((i * 7919) % 1000 / 1000 * w, (i * 6151) % 1000 / 1000 * base, 3, 3); }
-    if (scene.sun) { g.fillStyle = scene.sun === 'planet' ? th.hot : th.sun; g.beginPath(); g.arc(w * 0.76, h * 0.4, h * (scene.sun === 'planet' ? 0.18 : 0.26), 0, 7); g.fill(); if (scene.sun === 'planet') { g.strokeStyle = th.sun; g.lineWidth = 6; g.beginPath(); g.ellipse(w * 0.76, h * 0.4, h * 0.33, h * 0.07, -0.3, -0.4, 3.5); g.stroke(); } }
-    g.fillStyle = scene.sky && scene.sky[1] > 0.3 ? mix(th.hills[1], scene.sky[0], 0.5) : level.scene === 'clouds' ? mix(th.hills[0], '#ffffff', 0.45) : th.hills[1];
-    if (level.scene === 'city' || level.scene === 'circuit') for (let x = 0, i = 3; x < w; i++) { const q = 26 + (i * 37) % 40, y = h * (0.14 + (i * 53) % 30 / 100); g.fillRect(x, base - y, q - 3, y); x += q; }
-    else if (level.scene === 'forest') for (let x = 0, i = 1; x < w + 40; i++, x += 34) { const y = h * (0.2 + (i * 31) % 16 / 100); g.beginPath(); g.moveTo(x - 26, base); g.lineTo(x, base - y); g.lineTo(x + 26, base); g.fill(); }
-    else if (level.scene === 'clouds') { for (let x = 0, i = 1; x < w + 40; i++, x += 52) { g.beginPath(); g.arc(x, base - h * 0.08, h * (0.1 + (i * 29) % 9 / 100), 0, 7); g.fill(); } }
-    else if (level.scene === 'cave') { for (let x = 0, i = 1; x < w + 40; i++, x += 46) for (const d of [0, 1]) { const y = h * (0.1 + (i * (31 + d * 6)) % 18 / 100); g.beginPath(); g.moveTo(x - 24, d ? 0 : base); g.lineTo(x, d ? y : base - y); g.lineTo(x + 24, d ? 0 : base); g.fill(); } }
-    else if (level.scene !== 'plain') { g.beginPath(); g.moveTo(0, base); for (let x = 0; x <= w; x += 12) g.lineTo(x, base - h * (0.2 + 0.1 * Math.sin(x / w * 9)) * (scene.stars ? 0.5 : 1)); g.lineTo(w, base); g.fill(); }
-    g.fillStyle = th.ground[0]; g.fillRect(0, base, w, h - base); g.fillStyle = th.edge; g.fillRect(0, base, w, 3);
-    // show the stretch with the most going on
-    const xs = level.objects.map(o => o.x).sort((a, b) => a - b); let from = 0, most = -1;
-    for (let i = 0, j = 0; i < xs.length; i++) { while (xs[i] - xs[j] > cols - 2) j++; if (i - j > most) { most = i - j; from = xs[j] - 1; } }
-    for (const p of pitSpans(level.objects)) for (let i = Math.max(0, Math.floor((p.x0 - from) * 2)); i < Math.min((p.x1 - from + 1) * 2, cols * 2); i++) {
-      const x = i * s / 2, y = base - (p.y + (p.r ? 1 : 0)) * s; g.fillStyle = '#07010b'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + s / 4, y - s * (p.r ? -0.6 : 0.6)); g.lineTo(x + s / 2, y); g.fill();
-    }
-    for (const o of level.objects) {
-      if (['pit', 'trigger', 'deco', 'check'].includes(TYPES[o.t].kind) || o.y < 0) continue;
-      const x = (o.x - from) * s, y = base - (o.y + 1) * s;
-      if (x < -s || x > w || o.t === 'start') continue;
-      if (TYPES[o.t].kind === 'slope') {
-        const q = slopeShape(o.t, o.r), W = q.w * s, y0 = y + s - q.h * s, box = [[W, q.h * s], [0, q.h * s], [0, 0], [W, 0]]; g.beginPath(); for (const i of [3, 0, 1]) { const p = box[(q.corner + i) % 4]; g.lineTo(x + p[0], y0 + p[1]); }
-        g.closePath(); g.fillStyle = th.block[1]; g.fill(); const [a, b] = [box[(q.corner + 1) % 4], box[(q.corner + 3) % 4]]; g.beginPath(); g.moveTo(x + a[0], y0 + a[1]); g.lineTo(x + b[0], y0 + b[1]); g.strokeStyle = th.edge; g.lineWidth = 3; g.stroke(); continue;
-      }
-      g.save(); g.translate(x + s / 2, y + s / 2); g.rotate(o.r * Math.PI / 2); g.translate(-s / 2, -s / 2);
-      if (o.t === 'block' || o.t === 'slab') { g.fillStyle = th.block[1]; g.fillRect(0, 0, s + 1, o.t === 'slab' ? s / 2 : s + 1); g.fillStyle = th.edge; g.fillRect(0, 0, s + 1, 3); }
-      else if (o.t === 'spike' || o.t === 'mini') { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(s * 0.05, s); g.lineTo(s / 2, o.t === 'mini' ? s * 0.5 : 0); g.lineTo(s * 0.95, s); g.fill(); }
-      else if (isTall(o.t)) { g.strokeStyle = TYPES[o.t].color; g.lineWidth = s * 0.25; g.beginPath(); g.ellipse(s / 2, s / 2, s * 0.45, s * 1.4, 0, 0, 7); g.stroke(); }
-      else if (TYPES[o.t].kind === 'pad') { g.fillStyle = o.t === 'pad-yellow' ? '#ffd91a' : '#27c4ff'; g.fillRect(s * 0.1, s * 0.7, s * 0.8, s * 0.3); }
-      else { g.fillStyle = { yellow: '#ffd91a', blue: '#27c4ff', dash: '#3dff7a' }[o.t]; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(s / 2, s / 2, s * 0.4, 0, 7); g.fill(); g.stroke(); }
-      g.restore();
-    }
-  }
 }
+
+/* ---------- The pictures on level cards ----------
+ * Each shows the level at the moment its maker chose (level.shot, see SHOT in engine.js), or else where most is
+ * going on. They are drawn one at a time, a little after the card appears, and kept. */
+const Thumbs = {
+  R: null, kept: new Map(), known: new WeakMap(), queue: [], busy: false,
+
+  /* key: what the picture is kept under. */
+  card(canvas, level, key) {
+    const d = Math.min(window.devicePixelRatio || 1, 2), w = canvas.clientWidth || 320, h = canvas.clientHeight || 120, full = w + 'x' + h; canvas.width = Math.round(w * d); canvas.height = Math.round(h * d);
+    const was = this.kept.get(key); if (was?.size === full) { canvas.getContext('2d').drawImage(was.pic, 0, 0); return; }
+    canvas.style.background = (THEMES[level.theme] || THEMES.sunburst).sky[1];
+    this.queue.push({ canvas, level, key, w, h, full }); if (!this.busy) { this.busy = true; setTimeout(() => this.next(), 30); }
+  },
+  next() {
+    let q; do q = this.queue.shift(); while (q && !q.canvas.isConnected);
+    if (!q) { this.busy = false; return; }
+    try { this.paint(q.canvas, q.level, q.level.shot, q.w, q.h); } catch (e) { /* the card does without */ }
+    const pic = newCanvas(q.canvas.width, q.canvas.height); pic.getContext('2d').drawImage(q.canvas, 0, 0);
+    this.kept.delete(q.key); this.kept.set(q.key, { pic, size: q.full }); for (const k of this.kept.keys()) { if (this.kept.size <= 60) break; this.kept.delete(k); }
+    setTimeout(() => this.next(), 8);
+  },
+  /* What does not change from one picture of a level to the next. */
+  facts(level) {
+    if (!this.known.has(level)) { let far = 0; for (const o of level.objects) if (o.t !== 'start') far = Math.max(far, o.x + footprint(o).w); this.known.set(level, { cols: Renderer.index(level.objects), colours: level.objects.filter(o => o.t === 'color').sort((a, b) => a.x - b.x || a.y - b.y), endX: Math.max(far + 9, 24) }); }
+    return this.known.get(level);
+  },
+  paint(canvas, level, shot, w = canvas.clientWidth, h = canvas.clientHeight) {
+    const R = this.R ||= new Renderer(newCanvas(8, 8)), { cols, colours, endX } = this.facts(level), cell = h / 9, left = Math.min(w * 0.36, cell * 7), s = shot || this.guess(level, w / cell, left / cell);
+    R.fit(w, h); R.setTheme(level.theme, level.scene); R.bare = level.bare;
+    const room = s.ceil < Infinity ? { floor: s.floor, ceil: s.ceil } : null, cam = Math.max(0, clamp(room ? (room.floor + room.ceil) / 2 - 2.7 : s.cam, s.y - 5.6, Math.max(0, s.y - 0.4)));
+    R.look(s.x, cam, cell, left, h * 0.8); R.tint(colours, s.x);
+    R.background(s.x / 10, 0, s.x); R.objects(cols, { time: s.x / 10, at: s.x }); R.ground(); if (room) R.room(room.floor, room.ceil, 1); R.gate(endX, 0, 0);
+    if (shot) R.cube(s.x, s.y, s.angle, 0, 1, s.mode, s.grav < 0 && !['cube', 'ball', 'wave'].includes(s.mode), s.size);
+    if (canvas.width !== R.w || canvas.height !== R.h) { canvas.width = R.w; canvas.height = R.h; } canvas.getContext('2d').drawImage(R.canvas, 0, 0);
+  },
+  /* The stretch with the most in it. across: how many squares fit, left: how many of them lie before x. */
+  guess(level, across, left) {
+    const list = level.objects.filter(o => !['trigger', 'marker', 'check'].includes(TYPES[o.t].kind)), xs = list.map(o => o.x).sort((a, b) => a - b); let from = 0, most = -1;
+    for (let i = 0, j = 0; i < xs.length; i++) { while (xs[i] - xs[j] > across - 2) j++; if (i - j > most) { most = i - j; from = xs[j] - 1; } }
+    const ys = list.filter(o => o.x >= from && o.x < from + across).map(o => o.y).sort((a, b) => a - b), y = Math.max(0, (ys[ys.length >> 1] || 0) - 3);
+    return { x: Math.max(0, from) + left, y: y + 1, cam: y, floor: 0, ceil: Infinity };
+  }
+};

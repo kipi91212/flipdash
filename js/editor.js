@@ -1,8 +1,10 @@
 /* editor.js: the level editor. app.js calls open(), frame() and close(). */
 
 /* The tabs above the pieces, and the kinds each one holds. */
-const PIECE_TABS = [['Blocks', ['solid', 'slope', 'hazard', 'pit']], ['Orbs', ['orb', 'pad']], ['Portals', ['portal', 'gravity', 'size', 'speed']], ['Triggers', ['trigger']], ['More', ['deco', 'check', 'marker']]];
-const tabOf = t => PIECE_TABS.findIndex(([, kinds]) => kinds.includes(TYPES[t].kind));
+const PIECE_TABS = [['Blocks', ['solid', 'slope', 'hazard', 'pit', 'back']], ['Orbs', ['orb', 'pad']], ['Portals', ['portal', 'gravity', 'size', 'speed']], ['Triggers', ['trigger']], ['More', ['coin', 'deco', 'check', 'marker']]];
+const tabOf = t => PIECE_TABS.findIndex(([, kinds]) => kinds.includes(t === 'shade' ? 'back' : TYPES[t].kind));
+/* Does a piece have choices with a panel of their own? A portal's free mode is beside the designs instead. */
+const hasPanel = o => !!TYPES[o.t].props && TYPES[o.t].kind !== 'portal';
 
 /* What a test start can set: its prop, a name and the choices besides "Auto", which follows the portals before it. */
 const START_CHOICES = [['M', 'Gamemode', Object.entries(MODES).map(([k, m]) => [k, m.name])], ['S', 'Size', [['0', 'Normal'], ['1', 'Mini']]], ['V', 'Speed', SPEEDS.map(([name], i) => [String(i), name])], ['U', 'Gravity', [['1', 'Normal'], ['-1', 'Reversed']]]];
@@ -22,16 +24,18 @@ const Editor = {
   tab: 0,
   wave: { on: false, gap: 2, fill: false },   // the wave path maker
   look: '',                    // the design new blocks get
+  free: false,                 // whether new portals open free mode
+  lastStart: null,             // the test start used last: its place, or '' for the beginning
   dirty: true, saveTimer: 0,
 
   /* ---------- Opening, saving ---------- */
   open(record, keepView) {
     const level = decodeLevel(record.code);
     this.id = record.id; this.record = record;
-    this.meta = { name: record.name, theme: level.theme, song: level.song, scene: level.scene, bare: level.bare }; this.paths = level.paths; this.mark = null; this.tracer = null;
+    this.meta = { name: record.name, theme: level.theme, song: level.song, scene: level.scene, bare: level.bare, shot: level.shot }; this.paths = level.paths; this.mark = null; this.tracer = null;
     this.cells = new Map(level.objects.map(o => [placeOf(o), o]));
     if (!keepView) {
-      this.undoList = []; this.redoList = []; this.trace = []; this.selected.clear();
+      this.undoList = []; this.redoList = []; this.trace = []; this.lastStart = null; this.selected.clear();
       this.view = { x: -2, y: 0, cell: innerWidth < 600 ? 34 : 44 };
       this.setTool('build');
     }
@@ -104,7 +108,7 @@ const Editor = {
     this.endX = Math.max(this.far + 9, 24);
     // the floor and ceiling each portal opens, up to the next portal
     const portals = [...this.cells.values()].filter(o => TYPES[o.t].kind === 'portal').sort((a, b) => a.x - b.x);
-    this.rooms = portals.map((o, i) => ({ x0: o.x, x1: portals[i + 1]?.x ?? this.endX, color: MODES[TYPES[o.t].mode].color, ...roomFor(TYPES[o.t].mode, o.y) })).filter(o => o.ceil);
+    this.rooms = portals.map((o, i) => ({ x0: o.x, x1: portals[i + 1]?.x ?? this.endX, color: MODES[TYPES[o.t].mode].color, ...(o.f === '1' ? null : roomFor(TYPES[o.t].mode, o.y)) })).filter(o => o.ceil);
     this.colours = [...this.cells.values()].filter(o => o.t === 'color').sort((a, b) => a.x - b.x || a.y - b.y);
     $('e-name').firstElementChild.textContent = this.meta.name;
     $('e-undo').disabled = !this.undoList.length; $('e-redo').disabled = !this.redoList.length;
@@ -114,11 +118,11 @@ const Editor = {
 
   /* ---------- Changes, with undo ---------- */
   begin() { this.tx = new Map(); },
-  /* Set or clear (obj = null) a square. `back`: which layer to clear. */
+  /* Set or clear (obj = null) a square. `back`: which layer to clear, as in TYPES. */
   put(x, y, obj, back) {
     if (x < 0 || y < this.MIN_Y || x > this.MAX_X || y > this.MAX_Y) return false;
     const same = (a, b) => a.t === b.t && a.r === b.r && a.m === b.m && a.k === b.k && Object.keys(PROPS).every(k => a[k] === b[k]);
-    const key = obj ? placeOf({ t: obj.t, x, y }) : x + ',' + y + (back ? '~' : ''), was = this.cells.get(key) || null;
+    const key = obj ? placeOf({ t: obj.t, x, y }) : x + ',' + y + '~'.repeat(back || 0), was = this.cells.get(key) || null;
     if (!obj && !was) return false;
     if (obj && was && same(was, obj)) return false;
     if (obj && !was && this.cells.size >= this.MAX_OBJECTS) { App.toast('This level is full.'); return false; }
@@ -155,23 +159,37 @@ const Editor = {
       const o = (i || j) && this.cells.get((x + i) + ',' + (y + j) + '~');
       if (o && (!p || (p.x >= o.x && p.x < o.x + 1 && p.y >= o.y && p.y < o.y + 1))) return o;
     }
-    return [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && isTall(o.t));
+    const tall = [1, -1].map(d => this.cells.get(x + ',' + (y + d))).find(o => o && isTall(o.t)); if (tall) return tall;
+    for (const i of [0, -0.5, 0.5]) for (const j of [0, -0.5, 0.5]) {   // background blocks last, since they are behind everything
+      const o = this.cells.get((x + i) + ',' + (y + j) + '~~'); if (o && (!p || (p.x >= o.x && p.x < o.x + 1 && p.y >= o.y && p.y < o.y + 1))) return o;
+    }
+  },
+  /* What a click with the Build tool selects: whatever is there, except that pieces can be put in front of background blocks. */
+  reach(x, y, p) { const o = this.hit(x, y, p); return o && (o.t !== 'shade' || this.brush === 'shade') ? o : null; },
+  /* Why these pieces cannot be added to the level or put where they are now, or nothing. */
+  refused(list, without = () => false) {
+    const rest = [...this.cells.values()].filter(o => !without(o));
+    if (list.some(o => o.t === 'start' && [...rest, ...list].some(q => q.t === 'start' && q !== o && Math.abs(q.x - o.x) < START_GAP))) return `Test starts have to be at least ${START_GAP} blocks apart.`;
+    if (list.some(o => o.t === 'coin') && [...rest, ...list].filter(o => o.t === 'coin').length > COINS) return `A level can have ${COINS} coins.`;
   },
 
   paint(x, y, p) {
     if (this.stroke.mode === 'erase') {
       const o = this.hit(x, y, p); if (o && this.remove(o)) { Sound.fx('erase'); this.refresh(); } return;
     }
-    const pit = TYPES[this.brush].kind === 'pit';
+    const pit = TYPES[this.brush].kind === 'pit', single = this.brush === 'start' || this.brush === 'coin';
     if (this.brush === 'start' && y < 0) return;   // the ground is solid
+    if (single) {   // one for each click
+      if (this.stroke.once) return; this.stroke.once = true;
+      const no = this.refused([{ t: this.brush, x, y }], o => o.t === this.brush && o.x === x && o.y === y); if (no) { Sound.fx('nope'); return App.toast(no); }
+    }
     if (x >= 0 && y >= this.MIN_Y && x <= this.MAX_X && y <= this.MAX_Y && !(pit && this.stroke.done)) this.stroke.last = placeOf({ t: this.brush, x, y });
     if (pit && this.stroke.done) return;   // one marker for each click, however far the pointer moves
-    if (this.brush === 'start') for (const o of [...this.cells.values()]) if (o.t === 'start' && (o.x !== x || o.y !== y)) this.remove(o);
     if (this.put(x, y, this.fresh(this.brush))) { this.stroke.done = pit; Sound.fx('place'); this.refresh(); }
   },
 
   /* A new piece of a type, with the rotation and choices last used. */
-  fresh(t) { return { t, r: this.turns[t] || 0, ...TYPES[t].props, ...this.props[t], ...(this.look && canStyle(t) ? { k: this.look } : {}) }; },
+  fresh(t) { return { t, r: this.turns[t] || 0, ...TYPES[t].props, ...this.props[t], ...(TYPES[t].props?.f && { f: this.free ? '1' : '0' }), ...(this.look && canStyle(t) ? { k: this.look } : {}) }; },
 
   /* ---------- Selection ---------- */
   picked() { return [...this.selected].map(k => this.cells.get(k)); },
@@ -189,9 +207,10 @@ const Editor = {
     if (!this.selected.size) return;
     const list = [...this.selected].map(k => this.cells.get(k)), b = this.bounds();
     let moved = list.map(o => ({ ...o, ...place(o, b) }));
-    if (keepOriginals) moved = moved.filter(o => o.t !== 'start');
+    if (keepOriginals) { moved = moved.filter(o => o.t !== 'start'); let room = COINS - [...this.cells.values()].filter(o => o.t === 'coin').length; moved = moved.filter(o => o.t !== 'coin' || room-- > 0); if (!moved.length) { Sound.fx('nope'); return App.toast(this.refused(list.map(o => ({ ...o }))) || 'These cannot be duplicated.'); } }
     if (moved.some(o => o.x < 0 || o.y < (o.t === 'start' ? 0 : this.MIN_Y) || o.x > this.MAX_X || o.y > this.MAX_Y)) { Sound.fx('nope'); return App.toast('That would go outside the level.'); }
     if (moved.some(o => !TYPES[o.t].half && !Number.isInteger(o.x))) { Sound.fx('nope'); return App.toast('Pieces between squares cannot be rotated together.'); }
+    const no = !keepOriginals && this.refused(moved, o => list.includes(o)); if (no) { Sound.fx('nope'); return App.toast(no); }
     this.begin();
     if (!keepOriginals) for (const o of list) this.remove(o);
     this.selected.clear();
@@ -250,8 +269,8 @@ const Editor = {
    * The selected pieces that have something to adjust: a colour or effect trigger, a test start, or a
    * movement. `span`: it is the piece's own choices, not its movement. */
   tuned() {
-    const list = this.picked(), first = list.find(o => TYPES[o.t].props) || list.find(o => motion(o.m)); if (!first) return null;
-    const span = !!TYPES[first.t].props;
+    const list = this.picked(), first = list.find(hasPanel) || list.find(o => motion(o.m)); if (!first) return null;
+    const span = hasPanel(first);
     return { span, first, list: list.filter(o => span ? o.t === first.t : motion(o.m)) };
   },
   /* Change them. While something is dragged (`live`) it is one change to undo; commit() ends it. */
@@ -290,7 +309,7 @@ const Editor = {
     const o = u.first, color = o.t === 'color', m = !u.span && motion(o.m);
     if (o.t === 'effect') this.effectUi(o);
     for (const [k] of START_CHOICES) { show('m-' + k + '-l', o.t === 'start'); if (o.t === 'start') set('m-' + k, o[k]); }
-    show('m-color', color); show('m-ease-l', m); show('m-cont', m); show('m-off', m);
+    show('m-color', color); for (const k of 'bgo') { show('m-' + k + '-l', color); if (color) $('m-' + k).checked = o[k] === '1'; } show('m-ease-l', m); show('m-cont', m); show('m-off', m);
     if (!color) show('picker', false);
     if (color) {
       $('m-color').firstElementChild.style.background = '#' + o.c;
@@ -312,6 +331,8 @@ const Editor = {
       const l = el('label', 'chip', name), s = el('select'); l.id = 'm-' + k + '-l'; s.id = 'm-' + k; for (const [v, text] of [['a', 'Auto'], ...list]) s.append(new Option(text, v));
       s.onchange = () => { this.tune({ [k]: s.value }); s.blur(); Sound.fx('select'); }; l.append(s); $('props').append(l);
     }
+    for (const k of 'bgo') $('m-' + k).onchange = e => { this.tune({ [k]: e.target.checked ? '1' : '0' }); e.target.blur(); Sound.fx('select'); };
+    $('m-free').onchange = e => { this.setFree(e.target.checked); e.target.blur(); };
     const box = $('fx');
     for (const [k, name, first] of EFFECTS) {
       const row = el('div', 'effect'), l = el('label', 'check'), c = el('input'), more = el('div', 'more'); row.dataset.k = k; c.type = 'checkbox'; c.id = 'f-' + k; l.append(c, name);
@@ -350,7 +371,14 @@ const Editor = {
     if (list.length && !this.tx) { this.begin(); for (const { k: was, ...o } of list) this.put(o.x, o.y, k ? { ...o, k } : o); this.commit(); }
     this.paletteUi(); this.dirty = true;
   },
+  /* Free mode for the portals selected and for new ones. */
+  setFree(on) {
+    this.free = on; const list = this.picked().filter(o => TYPES[o.t].props?.f); Sound.fx('select');
+    if (list.length && !this.tx) { this.begin(); for (const o of list) this.put(o.x, o.y, { ...o, f: on ? '1' : '0' }); this.commit(); }
+    this.dirty = true;
+  },
   lookUi() {
+    const doors = this.picked().filter(o => TYPES[o.t].props?.f), can = doors.length || (this.tool === 'build' && !this.selected.size && TYPES[this.brush].props?.f); $('m-free-l').hidden = !can; if (can) $('m-free').checked = doors.length ? doors[0].f === '1' : this.free;
     const list = this.picked().filter(o => canStyle(o.t)), on = list.length || (this.tool === 'build' && canStyle(this.brush)); $('k-bar').hidden = !on; if (on) $('k-look').value = list.length ? list[0].k || '' : this.look;
   },
   waveUi() { $('w-bar').hidden = !this.wave.on; $('e-wave').setAttribute('aria-pressed', this.wave.on); },
@@ -366,6 +394,7 @@ const Editor = {
    * stretches where the flight was in a space that narrow already are left as they are. */
   makeWavePath(flight) {
     if (this.tx) return;
+    const top = Math.ceil(flight.reduce((m, p) => Math.max(m, p.y), 0)) + 7; flight = flight.map(p => p.ceil === Infinity ? { ...p, ceil: top } : p);   // in free mode there is no ceiling to fill up to
     const { gap, fill } = this.wave, parts = []; let count = 0;
     for (const p of flight) { const last = parts.at(-1)?.at(-1); if (last && p.x > last.x && p.x - last.x < 0.3) parts.at(-1).push(p); else parts.push([p]); }
     // what stands in each column
@@ -529,6 +558,7 @@ const Editor = {
     }
     if (this.pointers.size > 2) return;
     const p = this.at(e), cx = Math.floor(p.x), cy = Math.floor(p.y), target = this.hit(cx, cy, p), key = target ? placeOf(target) : '';
+    if (e.button === 0 && (e.ctrlKey || e.metaKey)) { if (this.mark) { this.mark = null; this.pathUi(); } this.begin(); this.stroke = { mode: 'erase', x: cx, y: cy }; this.paint(cx, cy, p); return; }   // Ctrl deletes, with any tool
     if (e.button === 1 || (e.button === 2 && this.tool !== 'build') || this.tool === 'move' || this.space) { this.stroke = { mode: 'pan', x: e.clientX, y: e.clientY }; return; }
     if (this.mark) { this.mark = null; this.pathUi(); }
     if (this.tool !== 'erase' && e.button !== 2 && (this.grab = this.handleAt(e))) { this.begin(); this.hover = null; this.dirty = true; return; }
@@ -537,12 +567,17 @@ const Editor = {
       else this.marquee = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey };
       return;
     }
-    this.begin(); this.stroke = { mode: e.button === 2 || this.tool === 'erase' ? 'erase' : 'build', x: cx, y: cy };
-    this.paint(cx, cy, p);
+    const wipe = e.button === 2 || this.tool === 'erase', there = !wipe && this.reach(cx, cy, p);
+    if (there) {   // something is there already: select it, and drag it if it was selected. Dragging on from a new one builds
+      const k = placeOf(there); if (this.selected.has(k)) { this.drag = { x: p.x, y: p.y, dx: 0, dy: 0, by: this.grid() }; return; }
+      this.selected = new Set([k]); this.hover = null; Sound.fx('select'); this.selUi(); this.dirty = true;
+    }
+    this.begin(); this.stroke = { mode: wipe ? 'erase' : 'build', x: cx, y: cy };
+    if (!there) this.paint(cx, cy, p);
   },
   move(e) {
     const last = this.pointers.get(e.pointerId);
-    if (!last) { if (e.pointerType === 'mouse') { const p = this.at(e); this.hover = { x: Math.floor(p.x), y: Math.floor(p.y) }; this.dirty = true; } return; }
+    if (!last) { if (e.pointerType === 'mouse') { const p = this.at(e); this.hover = { x: Math.floor(p.x), y: Math.floor(p.y), p }; this.dirty = true; } return; }
     const dx = e.clientX - last.x, dy = e.clientY - last.y;
     last.x = e.clientX; last.y = e.clientY;
     if (this.pinch) {
@@ -567,7 +602,7 @@ const Editor = {
     if (this.tx) cancelled ? this.revert() : this.commit();
     if (this.grab) { this.grab = null; this.dirty = true; return; }
     if (this.stroke?.done && !cancelled) this.setBrush(this.brush === 'pit' ? 'pit-end' : 'pit');   // after a start comes an end
-    if (this.stroke?.mode === 'build' && !cancelled) {   // what was just placed can be adjusted straight away
+    if (this.stroke?.mode === 'build' && this.stroke.last && !cancelled) {   // what was just placed can be adjusted straight away
       this.selected.clear(); if (this.cells.has(this.stroke.last)) this.selected.add(this.stroke.last);
       this.selUi();
     }
@@ -624,7 +659,7 @@ const Editor = {
     const R = App.R, g = R.ctx;
     R.setTheme(this.meta.theme, this.meta.scene); R.bare = this.meta.bare; this.aim();
     // colour triggers as they are for the music, for the one being adjusted, or for the middle of the view
-    R.colours = u?.first.t === 'color' && head == null ? [{ c: u.first.c, k: 1 }] : coloursAt(this.colours, head ?? (R.x0 + R.x1) / 2);
+    if (u?.first.t === 'color' && head == null) R.tint([{ ...u.first, x: 0, d: 0 }]); else R.tint(this.colours, head ?? (R.x0 + R.x1) / 2);
     R.background(0, 0);
     g.fillStyle = rgba(INK, 0.3); g.fillRect(0, 0, R.w, R.h);
     if (!R.bare) R.below(() => { g.fillStyle = R.theme.ground[1]; g.fillRect(0, 0, R.w, R.h); });   // the earth that pieces under the ground lie in
@@ -633,11 +668,6 @@ const Editor = {
     for (let x = x0; x <= x1; x++) { g.fillStyle = `rgba(255,255,255,${x % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x), top, 1, bottom - top); }
     for (let y = yLow; y <= yTop; y++) { g.fillStyle = `rgba(255,255,255,${y % 10 ? 0.16 : 0.45})`; g.fillRect(R.sx(x0), R.sy(y), R.w, 1); }
     this.beats(head);
-    for (const o of this.rooms) {
-      const a = R.sx(o.x0 + 0.5), w = R.sx(o.x1 + 0.5) - a, t = 3 * R.dpr;
-      g.fillStyle = rgba(INK, 0.45); g.fillRect(a, 0, w, Math.max(0, R.sy(o.ceil))); if (o.floor) g.fillRect(a, R.sy(o.floor), w, R.sy(0) - R.sy(o.floor));
-      g.fillStyle = o.color; g.fillRect(a, R.sy(o.ceil) - t, w, t); if (o.floor) g.fillRect(a, R.sy(o.floor), w, t);
-    }
     // where the cube starts, and the path of the last test
     g.globalAlpha = 0.75; R.cube(0, 0, 0); g.globalAlpha = 1;
     if (this.trace.length > 1 && !this.pathOn) {
@@ -649,6 +679,11 @@ const Editor = {
     R.objects(this.cols, { markers: true, at: head, hide: moving ? this.selected : null, pulse: head == null || calmMotion.matches ? 0 : beatPulse(songBeats(this.meta.song), this.pace.time(head)) ** 2 });
     // the ground is in front of everything; it turns see-through when something is under it, or when you look down there
     R.ground(0, clamp(Math.min(this.deep ? 0.55 : 1, 1 + this.view.y * 0.2), 0.3, 1));
+    for (const o of this.rooms) {   // floors and ceilings are in front too, but see-through here
+      const a = R.sx(o.x0 + 0.5), w = R.sx(o.x1 + 0.5) - a, t = 3 * R.dpr;
+      g.fillStyle = rgba(INK, 0.5); g.fillRect(a, 0, w, Math.max(0, R.sy(o.ceil))); if (o.floor) g.fillRect(a, R.sy(o.floor), w, R.sy(0) - R.sy(o.floor));
+      g.fillStyle = o.color; g.fillRect(a, R.sy(o.ceil) - t, w, t); if (o.floor) g.fillRect(a, R.sy(o.floor), w, t);
+    }
     if (this.meta.bare) { g.setLineDash([8 * R.dpr, 7 * R.dpr]); g.strokeStyle = '#fff'; g.lineWidth = 2 * R.dpr; g.beginPath(); g.moveTo(0, R.sy(0)); g.lineTo(R.w, R.sy(0)); g.stroke(); g.setLineDash([]); }
     if (this.pathOn) this.drawPaths();
     if (head != null) {   // where the music is now
@@ -671,13 +706,14 @@ const Editor = {
     const hv = this.hover;
     const own = hv && this.tool === 'build' && this.selected.has(placeOf({ t: this.brush, ...hv }));   // no ghost on top of the piece just placed
     if (hv && !own && !this.stroke && hv.x >= 0 && hv.y >= (this.brush === 'start' ? 0 : this.MIN_Y) && hv.y <= this.MAX_Y && (this.tool === 'build' || this.tool === 'erase')) {
-      if (this.tool === 'build') {
+      const there = this.tool === 'build' && this.reach(hv.x, hv.y, hv.p);
+      if (this.tool === 'build' && !there) {
         g.globalAlpha = 0.6;
         // a ground spike marker also shows the row it would complete
         if (TYPES[this.brush].kind === 'pit') { const o = { t: this.brush, x: hv.x, y: hv.y, r: this.turns[this.brush] || 0 }, k = placeOf(o); R.pits(pitSpans([...[...this.cells].filter(([q, c]) => q !== k && c.y === hv.y).map(([, c]) => c), o]).filter(p => p.keys.includes(k))); }
         R.stamp(this.brush, this.brushTurn(this.brush), 255, hv.x, hv.y, 1, canStyle(this.brush) ? this.look : ''); g.globalAlpha = 1;
       }
-      g.strokeStyle = this.tool === 'erase' ? '#ff1f5a' : '#fff'; g.lineWidth = 2 * R.dpr; const { w, h } = this.tool === 'build' ? footprint({ t: this.brush, r: this.brushTurn(this.brush) }) : { w: 1, h: 1 }; g.strokeRect(R.sx(hv.x), R.sy(hv.y + h), s * w, s * h);
+      g.strokeStyle = this.tool === 'erase' ? '#ff1f5a' : '#fff'; g.lineWidth = 2 * R.dpr; const { w, h } = there ? footprint(there) : this.tool === 'build' ? footprint({ t: this.brush, r: this.brushTurn(this.brush) }) : { w: 1, h: 1 }, at = there || hv; g.strokeRect(R.sx(at.x), R.sy(at.y + h), s * w, s * h);
     }
     if (!this.cells.size) R.worldText('Tap a square to place a piece', Math.min((R.x0 + R.x1) / 2, 60), 3, Math.min(0.55, (R.x1 - R.x0) / 26));
     if (u && !moving) this.knobs(u);   // on top of everything, since they are for dragging

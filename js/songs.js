@@ -34,7 +34,9 @@ const Songs = {
     this.known.set(id, kept);
     this.put(id, await this.decode(kept.bytes));
   },
+  /* What Sound can play: a recording, or { tune } for a song made here (see tunes.js). */
   async decode(bytes) {
+    if (bytes.byteLength < 200000 && new TextDecoder().decode(bytes.slice(0, 4)) === 'FT1|') return { tune: readTune(new TextDecoder().decode(bytes)) };
     const length = await this.measure(bytes);
     if (length > this.MAX_SECONDS + 5) throw new Error('That song is too long.');
     try { return await new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, 44100).decodeAudioData(bytes.slice(0)); }

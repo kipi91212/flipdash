@@ -6,6 +6,7 @@
 const Store = {
   levels: {},     // id -> { id, name, code, best, attempts, updated, deleted }
   progress: {},   // main or online level id -> { best, attempts, updated }
+  tunes: {},      // songs made on this browser (tunes.js): id -> { id, name, code, updated, posted: the code as it was published }
   settings: { music: 70, effects: 80, swipe: 24, ceilingJump: 'down', nickname: '' },
   cloud: null,    // the private collection, once it is available
   place: 'here',  // 'here' = this browser only, 'account' = synced, 'error' = could not save
@@ -13,7 +14,7 @@ const Store = {
 
   load() {
     const read = (k, fallback) => { try { return Object.assign(fallback, JSON.parse(localStorage.getItem('flipdash.' + k)) || {}); } catch (e) { return fallback; } };
-    read('levels', this.levels); read('progress', this.progress); read('settings', this.settings);
+    read('levels', this.levels); read('progress', this.progress); read('tunes', this.tunes); read('settings', this.settings);
   },
   keep(k) { try { localStorage.setItem('flipdash.' + k, JSON.stringify(this[k])); return true; } catch (e) { return false; } },
 
@@ -30,11 +31,11 @@ const Store = {
     this.push(id, { kind: 'level', ...this.levels[id] });
   },
   /* Add a run to the totals of a level: 'main', 'online' or one of yours ('mine'). */
-  record(where, id, percent, attempts) {
+  record(where, id, percent, attempts, coins = 0) {   // coins: which ones it finished with (see Run.purse in engine.js)
     const l = where !== 'mine' ? (this.progress[id] ||= { best: 0, attempts: 0 }) : this.levels[id];
     if (!l) return false;
     const better = percent > (l.best || 0);
-    l.best = Math.max(l.best || 0, percent); l.attempts = (l.attempts || 0) + attempts;
+    l.best = Math.max(l.best || 0, percent); l.attempts = (l.attempts || 0) + attempts; if (coins) l.coins = (l.coins || 0) | coins;
     if (where !== 'mine') { l.updated = Date.now(); this.keep('progress'); this.push('main-' + id, { kind: 'progress', ...l }); }
     else this.saveLevel(l);
     return better;
@@ -78,12 +79,12 @@ const Store = {
         if (kind === 'level' && !isOpen(id) && !(this.levels[id]?.updated >= d.updated)) this.levels[id] = body;
         if (kind === 'progress') {
           const k = id.slice(5), mine = this.progress[k];
-          this.progress[k] = { best: Math.max(mine?.best || 0, d.best || 0), attempts: Math.max(mine?.attempts || 0, d.attempts || 0), updated: Math.max(mine?.updated || 0, d.updated || 0) };
+          this.progress[k] = { best: Math.max(mine?.best || 0, d.best || 0), attempts: Math.max(mine?.attempts || 0, d.attempts || 0), coins: (mine?.coins || 0) | (d.coins || 0), updated: Math.max(mine?.updated || 0, d.updated || 0) };
         }
       }
       this.keep('levels'); this.keep('progress');
       for (const l of Object.values(this.levels)) if (!(theirs.get(l.id)?.updated >= l.updated)) this.push(l.id, { kind: 'level', ...l });
-      for (const [k, p] of Object.entries(this.progress)) { const t = theirs.get('main-' + k); if (!t || t.best < p.best || t.attempts < p.attempts) this.push('main-' + k, { kind: 'progress', ...p }); }
+      for (const [k, p] of Object.entries(this.progress)) { const t = theirs.get('main-' + k); if (!t || t.best < p.best || t.attempts < p.attempts || (t.coins || 0) !== (p.coins || 0)) this.push('main-' + k, { kind: 'progress', ...p }); }
       this.place = 'account'; this.onChange();
     } catch (e) { /* stay with this browser's copy */ }
   }

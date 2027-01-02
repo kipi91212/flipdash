@@ -1,5 +1,6 @@
 /* sound.js: music and effects, all synthesised, so there are no audio files. The only recordings
- * are songs that players upload (songs.js); those are named by { id, beats } instead of a number.
+ * are songs that players upload (songs.js); those are named by { id, beats } instead of a number. Songs that
+ * players make (tunes.js) are named like that too, but are played note by note like the built-in ones.
  *
  * A song is a loop of chords plus 16-step patterns. In `lead`, a digit is a note of the
  * current chord (3 and up are the same notes an octave higher) and '.' is a rest.
@@ -210,20 +211,20 @@ const Sound = {
   },
   volumes() { if (this.ctx) { this.musicBus.gain.value = this.music * 0.55; this.fxBus.gain.value = this.effects * 0.7; } },
 
-  /* Play a song from `seconds` in: a number, 'menu', or an uploaded one, which must be loaded already. */
+  /* Play a song from `seconds` in: a number, 'menu', an uploaded one, which must be loaded already, or { tune }. */
   start(which, seconds = 0) {
     this.stop(0.03);
     if (!this.ctx) return;
-    const c = this.ctx, at = c.currentTime + 0.05, buffer = which?.id && Songs.buffers.get(which.id);
+    const c = this.ctx, at = c.currentTime + 0.05, buffer = which?.id && Songs.buffers.get(which.id), tune = which?.tune || buffer?.tune;
     if (which?.id && !buffer) return;
     const out = c.createGain(), duck = c.createGain(); duck.connect(out); out.connect(this.musicBus);
     const r = this.run = { which, out, duck, rate: 1, mark: at, pos: seconds };   // it is at `pos` when the clock says `mark`
-    if (buffer) {
+    if (buffer && !tune) {
       out.gain.value = 0.85; r.source = c.createBufferSource(); r.source.buffer = buffer; r.source.connect(out);
       if (seconds < buffer.duration) r.source.start(at, Math.max(0, seconds));
       return;
     }
-    r.song = which === 'menu' ? MENU_SONG : SONGS[which] || SONGS[0]; r.len = 15 / r.song.bpm;
+    r.song = which === 'menu' ? MENU_SONG : tune ? { tune } : SONGS[which] || SONGS[0]; r.len = tune ? 60 / tune.bpm / tune.split : 15 / r.song.bpm;
     r.step = Math.ceil(seconds / r.len); r.next = at + r.step * r.len - seconds;
     this.tick();
   },
@@ -253,6 +254,7 @@ const Sound = {
     while (r.next < now + 0.14) { this.playStep(r, r.step++, r.next, len); r.next += len; }
   },
   playStep(r, n, t, len) {
+    if (r.song.tune) return this.tuneStep(r, n, t, len);
     if (r.song.soft) return this.softStep(r, n, t, len);
     if (r.song.parts) return this.scoreStep(r, n, t, len);
     const { duck, out } = r, song = r.rate === 1 ? r.song : { ...r.song, root: r.song.root + 12 * Math.log2(r.rate) }, i = n % 16, bar = Math.floor(n / 16), chord = song.chords[bar % 4], full = bar >= 4 || bar % 4 === 3;
@@ -275,6 +277,34 @@ const Sound = {
     if (s.drum === 'h' && n >= intro) this.hiss(out, t, 0.04, 0.14, 7500);
     if (s.bass) for (const [i, note] of s.bass.notes.entries()) { const low = i === s.bass.notes.length - 1; this.synth(duck, low ? 'sawtooth' : 'triangle', note + up, t, len * Math.min(s.bass.len, 6) * 0.95, low ? 0.27 : 0.15, low ? 700 : 1800); }
     if (s.tune) for (const note of s.tune.notes) { const dur = len * s.tune.len * 0.95 + 0.05, vol = 0.15 / Math.sqrt(s.tune.notes.length); this.synth(duck, 'square', note + up, t, dur, vol, 3400); this.synth(duck, 'sawtooth', note + 0.08 + up, t, dur, vol * 0.7, 4200); }
+  },
+  /* A song made by a player. */
+  tuneStep({ song: { tune }, duck, out, rate }, n, t, len) {
+    const i = n % tuneSteps(tune), up = 12 * Math.log2(rate), long = len * (tune.split === 4 ? 1.5 : 1);
+    for (const part of TUNE.parts) {
+      const set = tune.notes[part], rows = tuneRows(tune, part), on = []; for (let r = 0; r < rows; r++) if (set.has(i * 32 + r)) on.push(r);
+      if (part === 'drums') for (const r of on) this.drum(r, out, duck, t); else for (const r of on) this.voice(duck, part, tune[part], tunePitch(tune, part, r) + up, t, long, 1 / Math.sqrt(on.length));
+    }
+  },
+  drum(r, out, duck, t) {
+    if (r === 0) { this.tone(out, 'sine', 150, 42, t, 0.24, 0.9); if (duck !== out) { duck.gain.setValueAtTime(0.5, t); duck.gain.linearRampToValueAtTime(1, t + 0.15); } }
+    if (r === 1) { this.hiss(out, t, 0.14, 0.36, 1900); this.tone(out, 'triangle', 240, 150, t, 0.09, 0.22); }
+    if (r === 2) this.hiss(out, t, 0.05, 0.17, 7500);
+  },
+  /* One note of a made song. kind: its place in LEADS or BASSES. */
+  voice(bus, part, kind, note, t, len, k) {
+    const s = (type, n, dur, vol, cut) => this.synth(bus, type, n, t, dur, vol * k, cut);
+    if (part === 'bass') return kind === 0 ? s('sawtooth', note, len + 0.05, 0.34, 700) : kind === 1 ? s('triangle', note, len * 1.4 + 0.1, 0.5, 900) : s('square', note, 0.22, 0.26, 1100);
+    if (kind === 0) { s('square', note, len + 0.05, 0.14, 3400); s('sawtooth', note + 0.08, len + 0.05, 0.1, 4200); }
+    if (kind === 1) { s('triangle', note, 0.75, 0.3, 3000); s('sine', note + 12, 0.4, 0.1, 6000); s('square', note, 0.09, 0.03, 5000); }
+    if (kind === 2) { s('sine', note + 12, 1.5, 0.2, 9000); s('sine', note + 24.04, 0.8, 0.09, 12000); s('sine', note + 31, 0.3, 0.05, 12000); }
+    if (kind === 3) { s('sawtooth', note, 0.26, 0.24, 2600); s('square', note + 12, 0.1, 0.05, 5000); }
+    if (kind === 4) this.pad(bus, note, t, len * 2 + 0.25, 0.14 * k);
+  },
+  /* A single one, heard while it is put in. */
+  note(tune, part, row) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime + 0.01; if (part === 'drums') this.drum(row, this.musicBus, this.musicBus, t); else this.voice(this.musicBus, part, tune[part], tunePitch(tune, part, row), t, 30 / tune.bpm, 1);
   },
   /* The menu: a warm chord for each bar, a slow bass, and a bell-like tune with an echo. */
   softStep({ song, out }, n, t, len) {
@@ -314,6 +344,9 @@ const Sound = {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime, b = this.fxBus;
     if (name === 'yellow') { this.tone(b, 'triangle', 520, 1250, t, 0.2, 0.4); this.tone(b, 'sine', 1040, 2100, t + 0.04, 0.2, 0.2); }
+    if (name === 'pink') { this.tone(b, 'triangle', 620, 1050, t, 0.15, 0.36); this.tone(b, 'sine', 1240, 1700, t + 0.03, 0.14, 0.16); }
+    if (name === 'red') { this.tone(b, 'triangle', 380, 1500, t, 0.28, 0.45); this.tone(b, 'sawtooth', 190, 900, t, 0.24, 0.14); this.tone(b, 'sine', 900, 2600, t + 0.06, 0.24, 0.2); }
+    if (name === 'coin') [0, 5, 12].forEach((n, i) => this.tone(b, i ? 'triangle' : 'square', 988 * 2 ** (n / 12), 988 * 2 ** (n / 12), t + i * 0.06, 0.4, i ? 0.3 : 0.1));
     if (name === 'blue') { this.tone(b, 'triangle', 900, 260, t, 0.24, 0.45); this.tone(b, 'sine', 450, 130, t, 0.26, 0.3); }
     if (name === 'dash') { this.tone(b, 'sawtooth', 300, 900, t, 0.3, 0.2); this.hiss(b, t, 0.3, 0.25, 2500); }
     if (name === 'portal') { this.tone(b, 'sine', 300, 1200, t, 0.35, 0.35); this.tone(b, 'triangle', 600, 1800, t + 0.05, 0.3, 0.2); }
